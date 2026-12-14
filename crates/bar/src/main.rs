@@ -18,11 +18,13 @@ mod start_menu;
 mod switcher;
 
 fn main() {
+    std::panic::set_hook(Box::new(|p| cornisa_config::note!("cornisa: {p}")));
+    cornisa_config::note!("Cornisa {} abierta", env!("CARGO_PKG_VERSION"));
     if std::env::args().any(|a| a == autostart::AT_SIGN_IN) {
         wait_for_windows();
     }
     if let Err(e) = app::run() {
-        eprintln!("cornisa: {e}");
+        cornisa_config::note!("cornisa: {e}");
         std::process::exit(1);
     }
 }

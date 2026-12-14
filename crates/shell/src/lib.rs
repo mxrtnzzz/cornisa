@@ -32,7 +32,7 @@ pub fn covers(outer: &RECT, inner: &RECT) -> bool {
 }
 
 /// BGRA, premultiplied, top-down.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Pixels {
     pub width: u32,
     pub height: u32,

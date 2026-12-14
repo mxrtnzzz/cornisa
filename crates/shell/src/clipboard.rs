@@ -66,7 +66,7 @@ impl Reader {
             match self.try_read() {
                 Ok(Some(clips)) => return History::Clips(clips),
                 Ok(None) => {}
-                Err(e) => eprintln!("cornisa: clipboard history: {e}"),
+                Err(e) => cornisa_config::note!("cornisa: clipboard history: {e}"),
             }
             (0..4).for_each(|_| pump());
         }

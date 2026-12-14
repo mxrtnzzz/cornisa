@@ -309,6 +309,7 @@ fn user(format: EXTENDED_NAME_FORMAT) -> String {
 pub enum Power {
     Lock,
     Sleep,
+    SignOut,
     Restart,
     Shutdown,
 }
@@ -321,8 +322,12 @@ pub fn power(p: Power) {
             Power::Sleep => {
                 std::thread::spawn(|| SetSuspendState(false, false, false));
             }
-            Power::Restart | Power::Shutdown => {
-                let args = if p == Power::Restart { w!("/r /t 0") } else { w!("/s /t 0") };
+            Power::SignOut | Power::Restart | Power::Shutdown => {
+                let args = match p {
+                    Power::SignOut => w!("/l"),
+                    Power::Restart => w!("/r /t 0"),
+                    _ => w!("/s /t 0"),
+                };
                 ShellExecuteW(None, w!("open"), w!("shutdown.exe"), args, PCWSTR::null(), SW_SHOWNORMAL);
             }
         }

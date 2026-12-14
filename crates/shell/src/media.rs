@@ -96,7 +96,7 @@ pub fn listen(listener: HWND, message: u32) {
                 unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let manager = match Manager::RequestAsync().and_then(|a| a.join()) {
                     Ok(m) => m,
-                    Err(e) => return eprintln!("cornisa: no media session: {e}"),
+                    Err(e) => return cornisa_config::note!("cornisa: no media session: {e}"),
                 };
                 let on = events.clone();
                 let _ = manager.CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
@@ -298,7 +298,7 @@ pub fn command(c: Command) {
             Command::Seek(to) => s.TryChangePlaybackPositionAsync(to.as_nanos() as i64 / 100),
         };
         if let Err(e) = done.and_then(|a| a.join()) {
-            eprintln!("cornisa: the player did not answer: {e}");
+            cornisa_config::note!("cornisa: the player did not answer: {e}");
         }
     });
 }

@@ -31,7 +31,8 @@ const PAYLOAD: [(&str, &[u8]); 2] = [
     (GUARDIAN, include_bytes!(concat!(env!("OUT_DIR"), "/cornisa-guardian.exe"))),
 ];
 /// Everything Cornisa may write in its data folder. Nothing else there is touched.
-const DATA: [&str; 4] = ["config.json", "config.json.new", "config.con-errores.json", "taskbar-original.txt"];
+const DATA: [&str; 6] =
+    ["config.json", "config.json.new", "config.con-errores.json", "taskbar-original.txt", cornisa_config::LOG, cornisa_config::OLD_LOG];
 
 struct Places {
     app: PathBuf,

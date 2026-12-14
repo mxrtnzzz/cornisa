@@ -37,7 +37,7 @@ impl Guardian {
         let started = std::env::current_exe()
             .and_then(|exe| std::process::Command::new(exe.with_file_name("cornisa-guardian.exe")).args(args).spawn());
         if let Err(e) = started {
-            eprintln!("cornisa: no guardian, the Windows taskbar stays visible: {e}");
+            cornisa_config::note!("cornisa: no guardian, the Windows taskbar stays visible: {e}");
         }
     }
 

@@ -59,7 +59,7 @@ pub fn listen(listener: HWND, message: u32) {
                 Ok(())
             }));
             if let Err(e) = find_radios() {
-                eprintln!("cornisa: no radio switches: {e}");
+                cornisa_config::note!("cornisa: no radio switches: {e}");
             }
             read_switches();
             LISTENERS.tell(0);
@@ -117,7 +117,7 @@ pub fn set_switch(which: Switch, on: bool) {
         for r in radios.iter().filter(|r| kind(r) == Some(which)) {
             let state = if on { RadioState::On } else { RadioState::Off };
             if let Err(e) = r.SetStateAsync(state).and_then(|a| a.join()) {
-                eprintln!("cornisa: radio not switched: {e}");
+                cornisa_config::note!("cornisa: radio not switched: {e}");
             }
         }
     });

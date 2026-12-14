@@ -63,10 +63,13 @@ fn main() {
         _ => None,
     };
     // Whatever happens below, the taskbar is put back before this process ends.
-    std::panic::set_hook(Box::new(|_| taskbar::apply(Mode::Shown, true)));
+    std::panic::set_hook(Box::new(|p| {
+        taskbar::apply(Mode::Shown, true);
+        cornisa_config::note!("cornisa-guardian: {p}");
+    }));
     if let Some((pid, window)) = parsed {
         if let Err(e) = run(pid, window) {
-            eprintln!("cornisa-guardian: {e}");
+            cornisa_config::note!("cornisa-guardian: {e}");
         }
     }
     taskbar::apply(Mode::Shown, true);

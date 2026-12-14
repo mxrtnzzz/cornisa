@@ -89,7 +89,7 @@ impl Stage {
             .and_then(|_| self.renderer.draw_panel(panel, pieces));
         if let Err(e) = drawn {
             // The graphics device was lost: opening it again gets a new one.
-            eprintln!("cornisa: panel closed: {e}");
+            cornisa_config::note!("cornisa: panel closed: {e}");
             (self.open.target, self.open.value) = (0.0, 0.0);
         }
     }

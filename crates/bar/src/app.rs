@@ -532,7 +532,7 @@ impl Hub {
             .and_then(|w| StartMenu::new(w, &self.compositor, self.bars[0].cfg.clone(), place, search));
         match opened {
             Ok(s) => self.start = Some(s),
-            Err(e) => eprintln!("cornisa: no Start menu: {e}"),
+            Err(e) => cornisa_config::note!("cornisa: no Start menu: {e}"),
         }
         for b in &mut self.bars {
             b.close_popup();
@@ -679,7 +679,7 @@ impl Hub {
     fn opened(&mut self, made: Result<Box<dyn Pane>>) {
         match made {
             Ok(p) => self.panes.push(p),
-            Err(e) => eprintln!("cornisa: menu not opened: {e}"),
+            Err(e) => cornisa_config::note!("cornisa: menu not opened: {e}"),
         }
         for b in &mut self.bars {
             b.close_popup();
@@ -706,7 +706,7 @@ impl Hub {
                 let mode = self.bars[0].mode;
                 match self.add(Some(name), cfg.clone()) {
                     Ok(()) => self.bars.last_mut().expect("just added").mode_changed(mode),
-                    Err(e) => eprintln!("cornisa: no bar on a screen: {e}"),
+                    Err(e) => cornisa_config::note!("cornisa: no bar on a screen: {e}"),
                 }
             }
         }
@@ -939,7 +939,7 @@ impl App {
             before_menu: 0,
             known: HashMap::new(),
             titles: HashMap::new(),
-            audio: Audio::new(hwnd, WM_AUDIO).inspect_err(|e| eprintln!("cornisa: no sound: {e}")).ok(),
+            audio: Audio::new(hwnd, WM_AUDIO).inspect_err(|e| cornisa_config::note!("cornisa: no sound: {e}")).ok(),
             level: None,
             mixer: None,
             net: Net::default(),
@@ -1112,7 +1112,7 @@ impl App {
             match Backdrop::start(r.device(), area, self.hwnd, WM_WALLPAPER_FRAME) {
                 Ok(b) => self.backdrop = Some(b),
                 // The glass stays clear, without blur.
-                Err(e) => eprintln!("cornisa: the wallpaper cannot be followed: {e}"),
+                Err(e) => cornisa_config::note!("cornisa: the wallpaper cannot be followed: {e}"),
             }
         }
     }
@@ -1184,7 +1184,7 @@ impl App {
         let pin = |i: &Item| Some(Pin { id: i.app.id.clone(), name: i.app.name.clone(), target: i.app.target.clone()? });
         self.cfg.pinned = self.items.iter().filter(|i| i.pinned).filter_map(pin).collect();
         if let Err(e) = self.cfg.save() {
-            eprintln!("cornisa: settings not saved: {e}");
+            cornisa_config::note!("cornisa: settings not saved: {e}");
         }
         push(0, Event::Config(self.hwnd.0 as isize, Box::new(self.cfg.clone())));
     }
@@ -1841,7 +1841,7 @@ impl App {
             None => Err(Error::empty()),
         };
         if let Err(e) = drawn {
-            eprintln!("cornisa: rebuilding the renderer: {e}");
+            cornisa_config::note!("cornisa: rebuilding the renderer: {e}");
             let _ = self.rebuild_renderer();
             // Draw again shortly; the driver may still be restarting.
             unsafe { SetTimer(Some(self.hwnd), TIMER_REFRESH, 500, None) };
@@ -2812,7 +2812,7 @@ impl App {
                 let top = self.strip().top - self.frame.top;
                 if let Some(r) = &mut self.renderer {
                     if let Err(e) = r.set_live_strip(&b.strip, top) {
-                        eprintln!("cornisa: wallpaper picture not used: {e}");
+                        cornisa_config::note!("cornisa: wallpaper picture not used: {e}");
                     }
                 }
                 self.dirty = true;
@@ -2865,7 +2865,13 @@ fn tools_menu() -> Body {
 }
 
 fn power_menu() -> Body {
-    let all = [("Bloquear", Power::Lock), ("Suspender", Power::Sleep), ("Reiniciar", Power::Restart), ("Apagar", Power::Shutdown)];
+    let all = [
+        ("Bloquear", Power::Lock),
+        ("Suspender", Power::Sleep),
+        ("Cerrar sesión", Power::SignOut),
+        ("Reiniciar", Power::Restart),
+        ("Apagar", Power::Shutdown),
+    ];
     Body::Menu(all.map(|(t, p)| Row::new(t, Action::Power(p))).into())
 }
 

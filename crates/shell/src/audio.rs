@@ -189,7 +189,7 @@ impl Audio {
                 .try_for_each(|role| p.set_default_endpoint(PCWSTR(id.as_ptr()), role.0).ok())
         };
         if let Err(e) = set() {
-            eprintln!("cornisa: output not changed: {e}");
+            cornisa_config::note!("cornisa: output not changed: {e}");
         }
     }
 

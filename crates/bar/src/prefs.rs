@@ -5,7 +5,7 @@ use crate::motion::Spring;
 use crate::pane::{Pane, Stage};
 use crate::render::{Font, Ink, Piece, Rect, SHADOW};
 use cornisa_config::{Align, Bars, Config, Edge, Glass, GlassStyle, Widget, Windows, MAX_HEIGHT, MAX_MARGIN, MIN_HEIGHT};
-use cornisa_shell::autostart;
+use cornisa_shell::{apps, autostart};
 use cornisa_shell::win_key::Chord;
 use windows::core::Result;
 use windows::Win32::Foundation::{HWND, POINT, RECT};
@@ -210,6 +210,9 @@ enum Act {
     Slide(Slider),
     ResetGlass,
     Autostart,
+    /// Where the settings are.
+    Folder,
+    Log,
     Quit,
     Close,
 }
@@ -289,7 +292,10 @@ fn rows(s: Section, c: &Config) -> Vec<Row> {
         Section::General => vec![
             Row::Autostart,
             Row::Note("Ctrl + Alt + Mayús + R devuelve siempre la barra de Windows, aunque Cornisa esté colgada."),
+            Row::Button("Abrir la carpeta de ajustes", Act::Folder),
+            Row::Button("Ver el registro de errores", Act::Log),
             Row::Button("Salir de Cornisa", Act::Quit),
+            Row::Note(concat!("Cornisa ", env!("CARGO_PKG_VERSION"))),
         ],
     }
 }
@@ -489,7 +495,7 @@ impl Prefs {
         push(0, Event::Config(self.stage.window.0 as isize, Box::new(self.cfg.clone())));
         if last {
             if let Err(e) = self.cfg.save() {
-                eprintln!("cornisa: settings not saved: {e}");
+                cornisa_config::note!("cornisa: settings not saved: {e}");
             }
         }
     }
@@ -516,11 +522,17 @@ impl Prefs {
             Act::Autostart => {
                 let me = std::env::current_exe().ok().filter(|_| !self.start);
                 if let Err(e) = autostart::set(me.as_deref()) {
-                    eprintln!("cornisa: startup not changed: {e}");
+                    cornisa_config::note!("cornisa: startup not changed: {e}");
                 }
                 self.start = autostart::is_on();
             }
             Act::Close => self.stage.close(true),
+            Act::Folder | Act::Log => {
+                let at = Config::folder().map(|f| if a == Act::Log { f.join(cornisa_config::LOG) } else { f });
+                if let Some(at) = at {
+                    apps::launch(&at.to_string_lossy());
+                }
+            }
             Act::Quit => unsafe { PostQuitMessage(0) },
             Act::Slide(_) => {}
         }

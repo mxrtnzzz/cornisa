@@ -152,7 +152,7 @@ unsafe fn thread() {
             n == sets.len() as i32
         };
         let Some(key) = (0x88..=0x8F).chain([0xE8, 0x97, 0x98]).chain((VK_F13.0..=VK_F24.0).rev()).find(take) else {
-            return eprintln!("cornisa: the shortcuts stay with Windows: no free key");
+            return cornisa_config::note!("cornisa: the shortcuts stay with Windows: no free key");
         };
         SIGNAL.store(key as u32, Relaxed);
         let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(on_key), None, 0) else { return };

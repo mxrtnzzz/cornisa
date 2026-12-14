@@ -46,8 +46,8 @@ static REPLIES: Mutex<Vec<Reply>> = Mutex::new(Vec::new());
 enum Reply {
     Apps,
     Recent(Vec<(Entry, String)>),
-    /// One more icon is ready.
-    Icon,
+    /// The icon of this one is ready, or is no longer the one it had.
+    Icon(String),
     /// Files found, for the search with this number.
     Files(u64, Vec<Entry>),
 }
@@ -93,8 +93,14 @@ fn worker(window: isize, icon_px: u32) -> Sender<Ask> {
                 None => match waiting.pop() {
                     Some(target) => {
                         let picture = icons::load(Some(&target), None, icon_px);
-                        PICTURES.lock().unwrap().get_or_insert_with(HashMap::new).insert(target, picture);
-                        reply(Reply::Icon);
+                        let mut all = PICTURES.lock().unwrap();
+                        let all = all.get_or_insert_with(HashMap::new);
+                        // Without one now (an update is replacing it), the one it had will do.
+                        let same = all.get(&target).is_some_and(|old| *old == picture || (old.is_some() && picture.is_none()));
+                        if !same {
+                            all.insert(target.clone(), picture);
+                            reply(Reply::Icon(target));
+                        }
                     }
                     // The menu is gone.
                     None => return,
@@ -504,7 +510,7 @@ impl StartMenu {
     fn change(&mut self, f: impl FnOnce(&mut Config)) {
         f(&mut self.cfg);
         if let Err(e) = self.cfg.save() {
-            eprintln!("cornisa: settings not saved: {e}");
+            cornisa_config::note!("cornisa: settings not saved: {e}");
         }
         push(0, Event::Config(0, Box::new(self.cfg.clone())));
     }
@@ -598,10 +604,11 @@ impl StartMenu {
                     let rows = vec![
                         ("Bloquear", Command::Power(Power::Lock)),
                         ("Suspender", Command::Power(Power::Sleep)),
+                        ("Cerrar sesión", Command::Power(Power::SignOut)),
                         ("Reiniciar", Command::Power(Power::Restart)),
                         ("Apagar", Command::Power(Power::Shutdown)),
                     ];
-                    self.show_menu(p.x + p.w - MENU_W, p.y - MENU_ROW * 4.0 - 18.0, rows);
+                    self.show_menu(p.x + p.w - MENU_W, p.y - MENU_ROW * rows.len() as f32 - 18.0, rows);
                 }
                 None => {
                     self.menu = None;
@@ -694,7 +701,10 @@ impl StartMenu {
                     self.chosen = chosen.filter(|i| *i < self.cells.len()).or(self.chosen);
                 }
                 Reply::Files(..) => {}
-                Reply::Icon => self.dirty = true,
+                Reply::Icon(target) => {
+                    self.bitmaps.remove(&target);
+                    self.dirty = true;
+                }
             }
         }
     }
@@ -712,20 +722,22 @@ impl StartMenu {
             let Some(e) = self.cells[i].entry.as_ref().filter(|_| at.y < v.y + v.h + 200.0 && at.y + at.h > v.y) else {
                 continue;
             };
-            if self.cells[i].glyph.is_some() || self.bitmaps.contains_key(&e.target) {
+            if self.cells[i].glyph.is_some() {
+                continue;
+            }
+            // The one from last time shows at once, and is looked at again once each time the menu
+            // opens: programs are installed and updated meanwhile.
+            if !self.asked.contains(&e.target) {
+                self.asked.push(e.target.clone());
+                missing.push(e.target.clone());
+            }
+            if self.bitmaps.contains_key(&e.target) {
                 continue;
             }
             let picture = PICTURES.lock().unwrap().as_ref().and_then(|p| p.get(&e.target).cloned());
-            match picture {
-                Some(p) => {
-                    let b = p.and_then(|p| self.renderer.bitmap(&p).ok());
-                    self.bitmaps.insert(e.target.clone(), b);
-                }
-                None if !self.asked.contains(&e.target) => {
-                    self.asked.push(e.target.clone());
-                    missing.push(e.target.clone());
-                }
-                None => {}
+            if let Some(p) = picture {
+                let b = p.and_then(|p| self.renderer.bitmap(&p).ok());
+                self.bitmaps.insert(e.target.clone(), b);
             }
         }
         if !missing.is_empty() {
@@ -779,7 +791,7 @@ impl StartMenu {
         let drawn = self.renderer.set_slide(slide, open.clamp(0.0, 1.0)).and_then(|_| self.renderer.draw_start(&scene));
         if let Err(e) = drawn {
             // The graphics device was lost: opening it again gets a new one.
-            eprintln!("cornisa: Start menu closed: {e}");
+            cornisa_config::note!("cornisa: Start menu closed: {e}");
             self.open.snap(0.0);
         }
     }

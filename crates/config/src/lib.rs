@@ -211,6 +211,12 @@ impl Default for Config {
     }
 }
 
+pub mod log;
+
+/// In the same folder: what went wrong, and what went wrong before that.
+pub const LOG: &str = "cornisa.log";
+pub const OLD_LOG: &str = "cornisa.old.log";
+
 impl Config {
     /// `%APPDATA%\Cornisa`, or another folder for a portable copy.
     pub fn folder() -> Option<PathBuf> {
@@ -225,7 +231,7 @@ impl Config {
     /// `None` when there is no file or it cannot be understood.
     pub fn read() -> Option<Self> {
         let text = std::fs::read_to_string(Self::path()?).ok()?;
-        Self::parse(&text).inspect_err(|e| eprintln!("cornisa: config.json ignored: {e}")).ok()
+        Self::parse(&text).inspect_err(|e| note!("cornisa: config.json ignored: {e}")).ok()
     }
 
     /// Defaults when there is no usable file. One with a mistake (edited by hand) is kept aside,
