@@ -1,0 +1,22 @@
+[workspace]
+resolver = "2"
+members = ["crates/config", "crates/shell", "crates/bar", "crates/guardian", "crates/setup"]
+# The installer carries the other two, so it is built after them: tools/instalador.ps1.
+default-members = ["crates/bar", "crates/guardian"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+
+[workspace.dependencies]
+windows = "0.62"
+windows-core = "0.62"
+windows-numerics = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true

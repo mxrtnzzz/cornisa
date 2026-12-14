@@ -1,0 +1,20 @@
+# Compilación, con las dependencias que descarga Cargo
+/target
+# Instaladores creados por tools\instalador.ps1
+/dist
+
+# Temporales
+*.new
+*.tmp
+*.bak
+*.log
+*.pdb
+*~
+*.swp
+
+# Windows y editores
+Thumbs.db
+desktop.ini
+.vs/
+.vscode/
+.idea/
