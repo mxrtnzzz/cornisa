@@ -67,6 +67,8 @@ pub struct IconDraw<'a> {
     /// Open windows, and whether any of them is on screen.
     pub windows: usize,
     pub on_screen: bool,
+    /// 0 to 1: a window of it asks for the user.
+    pub call: f32,
     /// Shown when there is no icon.
     pub letter: char,
 }
@@ -309,6 +311,11 @@ struct Baked {
 
 fn white(a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a }
+}
+
+/// Something asks for the user.
+fn amber(a: f32) -> D2D1_COLOR_F {
+    D2D1_COLOR_F { r: 1.0, g: 0.62, b: 0.16, a }
 }
 
 fn black(a: f32) -> D2D1_COLOR_F {
@@ -1102,6 +1109,13 @@ impl Renderer {
                     let d = i.cell.inset(1.0);
                     let b = c.CreateSolidColorBrush(&white(0.14 * i.hover * i.opacity), None)?;
                     c.FillRoundedRectangle(&d.rounded(d.h / 2.0), &b);
+                }
+                if i.call > 0.01 {
+                    let d = i.cell.inset(1.0);
+                    let a = i.call * i.opacity;
+                    c.FillRoundedRectangle(&d.rounded(d.h / 2.0), &c.CreateSolidColorBrush(&amber(0.42 * a), None)?);
+                    let rim = c.CreateSolidColorBrush(&amber(0.9 * a), None)?;
+                    c.DrawRoundedRectangle(&d.inset(0.5).rounded(d.h / 2.0 - 0.5), &rim, 1.0, None);
                 }
                 let side = ICON * i.scale;
                 let (cx, cy) = (i.cell.x + i.cell.w / 2.0, i.cell.y + i.cell.h / 2.0);

@@ -97,6 +97,10 @@ const NOTCH: f32 = 0.04;
 const KEY_STEP: f32 = 0.5;
 /// Room above the bar for its panel. Clicks there reach whatever is behind: see `update_region`.
 const ABOVE: f32 = popup::MAX_H + popup::LIFT;
+/// A window flashes to ask for the user.
+const HSHELL_FLASH: u32 = 0x8006;
+/// How long a hidden bar comes out when that happens, ms.
+const CALL_SHOWN: u32 = 4000;
 /// How far the pointer moves before a press becomes a drag.
 const DRAG: f32 = 7.0;
 /// What stays at the screen edge to catch the pointer while the bar is hidden, physical px.
@@ -205,6 +209,8 @@ thread_local! {
     static EVENTS: RefCell<VecDeque<(isize, Event)>> = const { RefCell::new(VecDeque::new()) };
     /// Windows by when they were last in front. What is always on top must not come first in Alt+Tab.
     static RECENT: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
+    /// Windows asking for the user, until they come to the front.
+    static CALLING: RefCell<Vec<isize>> = const { RefCell::new(Vec::new()) };
     /// The meters are the same on every screen: read once for all.
     static METERS: RefCell<Meters> = RefCell::new(Meters::default());
     static SHELL_MESSAGE: Cell<u32> = const { Cell::new(0) };
@@ -296,6 +302,10 @@ struct Item {
     windows: Vec<isize>,
     /// At least one window is not minimized.
     on_screen: bool,
+    /// The window asking for the user.
+    calling: Option<isize>,
+    /// How lit it is for that.
+    call: Spring,
     /// Kept to upload the icon again after the graphics device is lost.
     pixels: Option<Pixels>,
     icon: Option<ID2D1Bitmap1>,
@@ -901,7 +911,18 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
         }
         _ if msg == TASKBAR_CREATED.get() && msg != 0 => push(me, Event::ExplorerSoon),
-        _ if msg == SHELL_MESSAGE.get() && msg != 0 => push(0, Event::Changed),
+        _ if msg == SHELL_MESSAGE.get() && msg != 0 => {
+            if wp.0 as u32 == HSHELL_FLASH {
+                // A dialog calls for its owner, which is the one on the bar.
+                let root = unsafe { GetAncestor(wl::hwnd(lp.0), GA_ROOTOWNER) }.0 as isize;
+                CALLING.with_borrow_mut(|c| {
+                    if root != 0 && !c.contains(&root) {
+                        c.push(root);
+                    }
+                });
+            }
+            push(0, Event::Changed);
+        }
         _ => return unsafe { DefWindowProcW(h, msg, wp, lp) },
     }
     LRESULT(0)
@@ -1182,6 +1203,8 @@ impl App {
             pinned,
             windows: Vec::new(),
             on_screen: false,
+            calling: None,
+            call: Spring::new(0.0, 120.0, 0.0),
             icon: pixels.as_ref().and_then(|p| self.renderer.as_ref()?.bitmap(p).ok()),
             pixels,
             x: Spring::new(f32::NAN, 320.0, 0.12),
@@ -1473,6 +1496,26 @@ impl App {
             item.on_screen |= !w.minimized;
         }
         self.items.retain(|i| i.pinned || !i.windows.is_empty());
+        let calling = CALLING.with_borrow_mut(|c| {
+            c.retain(|&h| h != self.active && unsafe { IsWindow(Some(wl::hwnd(h))) }.as_bool());
+            c.clone()
+        });
+        let mut called = false;
+        for i in &mut self.items {
+            let calls = i.windows.iter().copied().find(|h| calling.contains(h));
+            if calls.is_some() && i.calling.is_none() {
+                // A hop to catch the eye, once; then it just stays lit.
+                i.scale.value = 0.7;
+                called = true;
+            }
+            i.calling = calls;
+            i.call.target = if calls.is_some() { 1.0 } else { 0.0 };
+        }
+        if called && self.slides() {
+            // Come out for a moment, so it is seen.
+            self.shown.target = 1.0;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_CONCEAL, CALL_SHOWN, None) };
+        }
         let find = |id: Option<String>| id.and_then(|id| self.items.iter().position(|i| i.app.id == id));
         (self.hot, self.pressed) = (find(hot), find(pressed));
         if self.drag.as_ref().is_some_and(|d| !self.items.iter().any(|i| i.app.id == d.id)) {
@@ -1699,7 +1742,7 @@ impl App {
             if held != Some(i.app.id.as_str()) {
                 moving |= i.x.step(dt, 0.05);
             }
-            for s in [&mut i.scale, &mut i.hover, &mut i.opacity] {
+            for s in [&mut i.scale, &mut i.hover, &mut i.opacity, &mut i.call] {
                 moving |= s.step(dt, 0.003);
             }
         }
@@ -1784,6 +1827,7 @@ impl App {
             active: active == Some(i),
             windows: it.windows.len(),
             on_screen: it.on_screen,
+            call: it.call.value.clamp(0.0, 1.0),
             letter: it.app.name.chars().next().unwrap_or('?'),
         });
         let places: Vec<(Rect, f32)> =
@@ -2459,6 +2503,12 @@ impl App {
 
     fn click_item(&mut self, i: usize) {
         self.quiet = true;
+        // Straight to the window that asks, even among several.
+        if let Some(h) = self.items[i].calling {
+            wl::activate_or_minimize(h, false);
+            self.close_popup();
+            return;
+        }
         match self.items[i].windows.as_slice() {
             [] => {
                 self.launch(i);
