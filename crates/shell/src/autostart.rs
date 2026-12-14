@@ -10,15 +10,17 @@ use windows::Win32::System::TaskScheduler::{
     ITaskFolder, ITaskService, TaskScheduler, TASK_CREATE_OR_UPDATE, TASK_LOGON_INTERACTIVE_TOKEN,
 };
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Shell::{FOLDERID_Startup, IShellLinkW, SHGetKnownFolderPath, ShellLink, KNOWN_FOLDER_FLAG};
+use windows::Win32::UI::Shell::{FOLDERID_Startup, IShellLinkW, SHGetKnownFolderPath, ShellLink, KF_FLAG_DONT_VERIFY};
 
 /// Tells Cornisa that Windows' taskbar may not be there yet.
 pub const AT_SIGN_IN: &str = "--sign-in";
 const NOT_FOUND: HRESULT = HRESULT(0x8007_0002_u32 as i32);
 
+/// Where it is, or would be: in a new Windows some, such as the user's Programs, do not exist until
+/// something is installed there, and without the flag asking for them fails.
 pub fn known_folder(id: &GUID) -> Option<PathBuf> {
     unsafe {
-        let p = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let p = SHGetKnownFolderPath(id, KF_FLAG_DONT_VERIFY, None).ok()?;
         let folder = p.to_string().ok();
         CoTaskMemFree(Some(p.0 as *const _));
         folder.map(PathBuf::from)
@@ -136,6 +138,14 @@ pub fn shortcut(link: &Path, exe: &Path, description: &str) -> Result<()> {
 mod tests {
     use super::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FOLDERID_UserProgramFiles, FOLDERID_UserProgramFilesCommon};
+
+    #[test]
+    fn folders_that_do_not_exist_yet_have_a_path() {
+        let programs = known_folder(&FOLDERID_UserProgramFiles).unwrap();
+        // Hardly any program makes this one, so it stands for the other in a new Windows.
+        assert_eq!(known_folder(&FOLDERID_UserProgramFilesCommon), Some(programs.join("Common")));
+    }
 
     #[test]
     fn the_task_comes_and_goes() {
