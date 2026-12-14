@@ -26,6 +26,8 @@ cargo build --release
 .\target\release\cornisa.exe
 ```
 
+Con la variable de entorno `CORNISA_TEST_LAPTOP` finge ser un portátil, con batería, redes y dispositivos inventados.
+
 El instalador se crea en `dist` con:
 
 ```powershell
@@ -69,8 +71,11 @@ powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
 - **Varias pantallas:** en *Ajustes…* › *Pantallas* (aparece con dos o más), *Una barra en cada pantalla* y *Solo las
   ventanas de su pantalla*.
 - **Flecha:** iconos de la bandeja de otros programas, con sus propios clics y menús.
-- **Red y volumen:** abren los controles rápidos (conexión, volumen, salida de sonido y, si el PC los tiene, Wi-Fi y
-  Bluetooth). La rueda sobre el altavoz cambia el volumen general.
+- **Red, volumen y batería:** abren los controles rápidos (conexión, volumen, salida de sonido y, si el PC los tiene,
+  Wi-Fi, Bluetooth y batería). La flecha de *Wi-Fi* enseña las redes cercanas y la de *Bluetooth*, los dispositivos
+  vinculados; un clic los conecta o desconecta. La contraseña de una red nueva la pide Windows, y de los dispositivos
+  Bluetooth solo se conectan desde aquí los de sonido. Para ver las redes, Windows puede pedir que actives la ubicación.
+  La batería solo sale en portátiles. La rueda sobre el altavoz cambia el volumen general.
 - **Calendario:** la rueda cambia de mes y un clic en el título vuelve al actual.
 - La barra se oculta sola delante de juegos y vídeos a pantalla completa. La tecla Windows abre Inicio encima del juego, y
   la barra se ve mientras esté abierto.

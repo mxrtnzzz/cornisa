@@ -47,6 +47,7 @@ version = "0.1.0"
 dependencies = [
  "cornisa-config",
  "windows",
+ "windows-collections",
  "windows-core",
 ]
 

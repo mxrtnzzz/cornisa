@@ -4,9 +4,9 @@
 use crate::motion::Spring;
 use crate::backdrop::Backdrop;
 use crate::calendar::{self, Month};
-use crate::popup::{self, Action, Body, Card, Hit, Player, Popup, Quick, Row, Side};
+use crate::popup::{self, Action, Body, Card, Hit, Page, Player, Popup, Quick, Row, Side};
 use crate::render::{
-    music_buttons, net_glyph, sound_glyph, Button, WidgetBody, WidgetDraw, IconDraw, PopupDraw, Rect, Renderer, Scene, ICON, SHADOW, START,
+    music_buttons, battery_glyph, net_glyph, sound_glyph, Button, WidgetBody, WidgetDraw, IconDraw, PopupDraw, Rect, Renderer, Scene, ICON, SHADOW, START,
 };
 use crate::board::Board;
 use crate::pane::Pane;
@@ -16,6 +16,7 @@ use crate::switcher::Switcher;
 use cornisa_config::{Align, Bars, Config, Edge, Pin, Widget as Kind, Windows};
 use crate::guardian::Guardian;
 use cornisa_shell::taskbar::{self, Mode};
+use cornisa_shell::battery::{self, Battery};
 use cornisa_shell::audio::{AppVolume, Audio, DEVICES_CHANGED};
 use cornisa_shell::jump;
 use cornisa_shell::media::{self, Command, Media};
@@ -107,21 +108,22 @@ enum Sys {
     Tray,
     Net,
     Sound,
+    Battery,
     Clock,
     /// These two are at the other end, before the applications.
     Start,
     Search,
 }
 
-const SYSTEM: [Sys; 6] = [Sys::Tray, Sys::Net, Sys::Sound, Sys::Clock, Sys::Start, Sys::Search];
+const SYSTEM: [Sys; 7] = [Sys::Tray, Sys::Net, Sys::Sound, Sys::Battery, Sys::Clock, Sys::Start, Sys::Search];
 
 impl Sys {
     /// Owner name of its panel; applications never start with '#'.
     fn owner(self) -> &'static str {
-        ["#tray", "#quick", "#quick", "#calendar", "#start", "#start"][self as usize]
+        ["#tray", "#quick", "#quick", "#quick", "#calendar", "#start", "#start"][self as usize]
     }
     fn tip_owner(self) -> &'static str {
-        ["#tip-tray", "#tip-net", "#tip-sound", "#tip-clock", "#tip-start", "#tip-search"][self as usize]
+        ["#tip-tray", "#tip-net", "#tip-sound", "#tip-battery", "#tip-clock", "#tip-start", "#tip-search"][self as usize]
     }
 }
 
@@ -172,6 +174,8 @@ pub enum Event {
     VolumeDone,
     Tray,
     Net,
+    /// Plugged in or not, or quite another level.
+    Battery,
     Audio(usize),
     /// The animated wallpaper moved.
     WallpaperFrame,
@@ -373,12 +377,15 @@ struct App {
     /// Sound of the application under the pointer, looked up at the first wheel notch.
     mixer: Option<(String, Option<AppVolume>)>,
     net: Net,
+    battery: Option<Battery>,
+    /// What the panel of network and sound shows.
+    page: Page,
     /// Uploaded tray icons, by key and revision.
     tray: HashMap<u64, (u32, Option<ID2D1Bitmap1>)>,
     last_tray_click: Option<(u64, Instant)>,
     hot_sys: Option<Sys>,
     pressed_sys: Option<Sys>,
-    sys_hover: [Spring; 6],
+    sys_hover: [Spring; 7],
     /// The volume slider is in the hand.
     sliding: bool,
     /// The wallpaper is drawn by another program, and may move.
@@ -878,6 +885,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEWHEEL => push(me, Event::Wheel((wp.0 >> 16) as i16 as f32 / 120.0, x as i32, y as i32)),
         WM_TRAY => push(me, Event::Tray),
         WM_NET => push(me, Event::Net),
+        WM_POWERBROADCAST => {
+            push(me, Event::Battery);
+            return LRESULT(1);
+        }
         WM_AUDIO => push(me, Event::Audio(wp.0)),
         WM_MEDIA => push(me, Event::Media),
         WM_WALLPAPER_FRAME => push(me, Event::WallpaperFrame),
@@ -951,11 +962,13 @@ impl App {
             level: None,
             mixer: None,
             net: Net::default(),
+            battery: battery::state(),
+            page: Page::Main,
             tray: HashMap::new(),
             last_tray_click: None,
             hot_sys: None,
             pressed_sys: None,
-            sys_hover: [Spring::new(0.0, 300.0, 0.0); 6],
+            sys_hover: [Spring::new(0.0, 300.0, 0.0); 7],
             sliding: false,
             live: false,
             backdrop: None,
@@ -1152,6 +1165,7 @@ impl App {
             let into = t.wSecond as u32 * 1000 + t.wMilliseconds as u32;
             SetTimer(Some(self.hwnd), TIMER_CLOCK, 60_020 - into.min(59_999), None);
         }
+        self.read_battery();
         if let Some(r) = &self.renderer {
             self.clock_w = r.clock_width(&self.time, &self.date);
         }
@@ -1520,7 +1534,7 @@ impl App {
     fn sys_rect(&self, s: Sys) -> Rect {
         let b = self.bar();
         let clock = b.x + b.w - 20.0 - self.clock_w;
-        let first = clock - 12.0 - 3.0 * BUTTON;
+        let first = clock - 12.0 - self.system_w();
         let y = b.y + (b.h - BUTTON) / 2.0;
         // A button that is off has no size, so it can never be hit.
         let lead = |on: bool, before: f32| Rect { x: b.x + 10.0 + before, y, w: if on { BUTTON } else { 0.0 }, h: BUTTON };
@@ -1528,8 +1542,14 @@ impl App {
             Sys::Start => lead(self.cfg.start_button, 0.0),
             Sys::Search => lead(self.cfg.search_button, if self.cfg.start_button { BUTTON } else { 0.0 }),
             Sys::Clock => Rect { x: clock - 8.0, y: b.y + 7.0, w: self.clock_w + 18.0, h: b.h - 14.0 },
+            Sys::Battery if self.battery.is_none() => Rect { x: first + 3.0 * BUTTON, y, w: 0.0, h: BUTTON },
             _ => Rect { x: first + s as usize as f32 * BUTTON, y: b.y + (b.h - BUTTON) / 2.0, w: BUTTON, h: BUTTON },
         }
+    }
+
+    /// Space taken by the buttons before the clock.
+    fn system_w(&self) -> f32 {
+        (3 + self.battery.is_some() as u32) as f32 * BUTTON
     }
 
     /// Space taken by the Start and search buttons.
@@ -1592,7 +1612,7 @@ impl App {
         if at > start {
             at += 16.0;
         }
-        let apps = at + 3.0 * BUTTON + 12.0;
+        let apps = at + self.system_w() + 12.0;
         let total = (self.frame.right - self.frame.left) as f32 / self.scale;
         let w = (apps + self.clock_w + 20.0).min(total - 2.0 * SHADOW).round();
         self.bar_w.target = w;
@@ -1812,6 +1832,7 @@ impl App {
                 (Sys::Tray, if self.cfg.edge == Edge::Top { "\u{e70d}" } else { "\u{e70e}" }),
                 (Sys::Net, net_glyph(&self.net)),
                 (Sys::Sound, sound_glyph(self.level)),
+                (Sys::Battery, self.battery.as_ref().map_or("", battery_glyph)),
                 (Sys::Start, START),
                 (Sys::Search, "\u{e721}"),
             ]
@@ -1886,6 +1907,7 @@ impl App {
     }
 
     fn show_popup(&mut self, owner: String, body: Body, centre: f32) {
+        self.leave_list();
         let text = self.renderer.as_ref().map_or(0.0, |r| r.popup_width(&body));
         let room = (self.frame.right - self.frame.left) as f32 / self.scale;
         match &mut self.popup {
@@ -1898,6 +1920,7 @@ impl App {
     }
 
     fn close_popup(&mut self) {
+        self.leave_list();
         self.stop_timer(TIMER_HOVER);
         self.stay_in_popup();
         if let Some(p) = &mut self.popup {
@@ -1964,6 +1987,7 @@ impl App {
                         Some((v, _)) => format!("Volumen: {:.0} %", v * 100.0),
                         None => "Sin salida de sonido".to_owned(),
                     },
+                    Sys::Battery => self.battery.map(|b| format!("Batería: {} % · {}", b.percent, b.text())).unwrap_or_default(),
                     Sys::Clock => {
                         let (y, m, d) = calendar::today();
                         // No picture: the user's own long or short date would be ambiguous here.
@@ -2041,9 +2065,10 @@ impl App {
         if self.stays_open() && self.popup.as_ref().is_some_and(|p| p.owner == s.owner()) {
             return self.dismiss_menu();
         }
+        self.leave_list();
         let body = match s {
             Sys::Tray => self.tray_body(),
-            Sys::Net | Sys::Sound => self.quick_body(),
+            Sys::Net | Sys::Sound | Sys::Battery => self.quick_body(),
             _ => Body::Calendar(Month::current()),
         };
         self.show_panel(s.owner().to_owned(), body, self.sys_centre(s));
@@ -2051,7 +2076,7 @@ impl App {
 
     fn quick_body(&self) -> Body {
         let devices = self.audio.as_ref().map(|a| a.outputs()).unwrap_or_default();
-        Body::Quick(Quick { net: self.net.clone(), sound: self.level, devices })
+        Body::Quick(Quick { page: self.page, battery: self.battery, net: self.net.clone(), sound: self.level, devices })
     }
 
     fn tray_body(&mut self) -> Body {
@@ -2067,6 +2092,31 @@ impl App {
             }
         }
         Body::Tray(icons.into_iter().map(|i| (i.key, i.tip)).collect())
+    }
+
+    /// Go to a list of the panel of network and sound, or back from it.
+    fn turn_page(&mut self, page: Page) {
+        self.page = page;
+        net::watch(page.switch());
+        self.refresh_panel(Sys::Net.owner());
+    }
+
+    /// The panel closes, or shows something else.
+    fn leave_list(&mut self) {
+        if self.page != Page::Main {
+            self.page = Page::Main;
+            net::watch(None);
+        }
+    }
+
+    fn read_battery(&mut self) {
+        let now = battery::state();
+        if now != self.battery {
+            self.battery = now;
+            self.layout();
+            self.refresh_panel(Sys::Battery.owner());
+            self.dirty = true;
+        }
     }
 
     /// Replace the contents of an open panel after the system changed under it.
@@ -2464,12 +2514,38 @@ impl App {
                     let (which, on) = q.net.switches[i];
                     net::set_switch(which, !on);
                 }
-                Hit::Network | Hit::NetworkSettings | Hit::SoundSettings => {
-                    let wifi = q.net.switches.iter().any(|(s, _)| *s == net::Switch::Wifi);
+                Hit::More(i) => self.turn_page(Page::of(q.net.switches[i].0)),
+                Hit::Back => self.turn_page(Page::Main),
+                // With Wi-Fi, the list of networks is right here.
+                Hit::Network if q.net.switches.iter().any(|(s, _)| *s == net::Switch::Wifi) => self.turn_page(Page::Wifi),
+                Hit::Entry(i) if q.page == Page::Wifi => {
+                    let Some(n) = q.net.networks.all().get(i) else { return };
+                    if n.connected || n.can_join() {
+                        net::use_network(n);
+                    } else {
+                        // Its password is for Windows to ask.
+                        apps::launch("ms-availablenetworks:");
+                        self.close_popup();
+                    }
+                }
+                Hit::Entry(i) => {
+                    let Some(d) = q.net.devices.all().get(i) else { return };
+                    if d.sound {
+                        net::use_device(d);
+                    } else {
+                        apps::launch("ms-settings:bluetooth");
+                        self.close_popup();
+                    }
+                }
+                Hit::Note if !q.denied() => {}
+                Hit::Network | Hit::NetworkSettings | Hit::SoundSettings | Hit::ListSettings | Hit::Note | Hit::Battery => {
+                    let (denied, page) = (q.denied(), q.page);
                     apps::launch(match hit {
                         Hit::SoundSettings => "ms-settings:sound",
-                        // Windows' own list of wireless networks.
-                        Hit::Network if wifi => "ms-availablenetworks:",
+                        Hit::Battery => "ms-settings:powersleep",
+                        _ if denied => "ms-settings:privacy-location",
+                        Hit::ListSettings if page == Page::Wifi => "ms-settings:network-wifi",
+                        Hit::ListSettings => "ms-settings:bluetooth",
                         _ => "ms-settings:network",
                     });
                     self.close_popup();
@@ -2895,6 +2971,7 @@ impl App {
                 }
                 self.dirty = true;
             }
+            Event::Battery => self.read_battery(),
             Event::Net => {
                 self.net = net::state();
                 self.refresh_panel(Sys::Net.owner());

@@ -4,8 +4,9 @@
 
 use crate::lens;
 use crate::calendar::ROWS;
-use crate::popup::{Body, Hit, Player, Popup, Quick};
-use cornisa_shell::net::{Link, Net, Switch};
+use crate::popup::{Body, Hit, Page, Player, Popup, Quick};
+use cornisa_shell::battery::Battery;
+use cornisa_shell::net::{Attempt, Link, Net, Switch};
 use std::collections::HashMap;
 use cornisa_config::{Config, Glass, GlassStyle};
 use cornisa_shell::Pixels;
@@ -213,11 +214,31 @@ pub fn net_glyph(n: &Net) -> &'static str {
     match n.link {
         Link::None => "\u{f384}",
         Link::Wired => "\u{e839}",
-        Link::Wifi(0 | 1) => "\u{e872}",
-        Link::Wifi(2) => "\u{e873}",
-        Link::Wifi(3) => "\u{e874}",
-        Link::Wifi(_) => "\u{e701}",
+        Link::Wifi(bars) => wifi_glyph(bars),
     }
+}
+
+fn wifi_glyph(bars: u8) -> &'static str {
+    match bars {
+        0 | 1 => "\u{e872}",
+        2 => "\u{e873}",
+        3 => "\u{e874}",
+        _ => "\u{e701}",
+    }
+}
+
+/// Eleven pictures, from empty to full, with and without the lightning.
+pub fn battery_glyph(b: &Battery) -> &'static str {
+    const ALONE: [&str; 11] = [
+        "\u{e850}", "\u{e851}", "\u{e852}", "\u{e853}", "\u{e854}", "\u{e855}", "\u{e856}", "\u{e857}", "\u{e858}", "\u{e859}",
+        "\u{e83f}",
+    ];
+    const PLUGGED: [&str; 11] = [
+        "\u{e85a}", "\u{e85b}", "\u{e85c}", "\u{e85d}", "\u{e85e}", "\u{e85f}", "\u{e860}", "\u{e861}", "\u{e862}", "\u{e83e}",
+        "\u{ea93}",
+    ];
+    let level = (b.percent.min(100) as usize + 5) / 10;
+    if b.plugged { PLUGGED[level] } else { ALONE[level] }
 }
 
 pub fn sound_glyph(level: Option<(f32, bool)>) -> &'static str {
@@ -1372,6 +1393,42 @@ impl Renderer {
         }
     }
 
+    /// A network or a Bluetooth device. Under the pointer it says what a click does.
+    unsafe fn draw_entry(&self, q: &Quick, i: usize, at: Rect, lit: bool, a: f32) -> Result<()> {
+        let (glyph, name, connected, act) = if q.page == Page::Wifi {
+            let n = &q.net.networks.all()[i];
+            let act = if n.can_join() { "Conectar" } else { "Contraseña…" };
+            (wifi_glyph(n.bars), &n.name, n.connected, act)
+        } else {
+            let d = &q.net.devices.all()[i];
+            (if d.sound { "\u{e7f6}" } else { "\u{e702}" }, &d.name, d.connected, if d.sound { "Conectar" } else { "Ajustes" })
+        };
+        let sound = q.page == Page::Wifi || q.net.devices.all()[i].sound;
+        let locked = q.page == Page::Wifi && !q.net.networks.all()[i].can_join();
+        let attempt = q.net.attempt.as_ref().filter(|(n, _)| n == name).map(|(_, a)| *a);
+        let state = match attempt {
+            Some(Attempt::Going) if connected => "Desconectando…",
+            Some(Attempt::Going) => "Conectando…",
+            _ if lit && connected && sound => "Desconectar",
+            _ if lit => act,
+            Some(Attempt::Failed) => "No se pudo",
+            _ if connected => "Conectado",
+            _ => "",
+        };
+        unsafe {
+            let ink = white(if connected { 1.0 } else { 0.8 } * a);
+            self.text(glyph, &self.symbol_font, Rect { w: 44.0, ..at }, &ink)?;
+            let side = if !state.is_empty() { self.width(state, &self.small_font).ceil() + 2.0 } else if locked { 20.0 } else { 0.0 };
+            let right = Rect { x: at.x + at.w - 12.0 - side, w: side, ..at };
+            self.text(name, &self.row_font, Rect { x: at.x + 46.0, w: right.x - at.x - 54.0, ..at }, &ink)?;
+            if state.is_empty() && locked {
+                // "Lock".
+                return self.text("\u{e72e}", &self.glyph_font, right, &white(0.55 * a));
+            }
+            self.text(state, &self.small_font, right, &white(0.65 * a))
+        }
+    }
+
     unsafe fn draw_quick(&self, p: &PopupDraw, q: &Quick, a: f32) -> Result<()> {
         unsafe {
             let c = &self.ctx;
@@ -1379,8 +1436,9 @@ impl Renderer {
             let solid = |v: f32| c.CreateSolidColorBrush(&white(v * a), None);
             for (which, at) in p.popup.parts(p.rect) {
                 let lit = hot == Some(which);
-                if lit && !matches!(which, Hit::Slider | Hit::Switch(_)) {
-                    c.FillRoundedRectangle(&at.rounded(if which == Hit::Mute { 18.0 } else { 10.0 }), &solid(0.13)?);
+                let still = matches!(which, Hit::Slider | Hit::Switch(_) | Hit::More(_)) || which == Hit::Note && !q.denied();
+                if lit && !still {
+                    c.FillRoundedRectangle(&at.rounded(if matches!(which, Hit::Mute | Hit::Back) { 18.0 } else { 10.0 }), &solid(0.13)?);
                 }
                 match which {
                     Hit::Network => {
@@ -1396,7 +1454,43 @@ impl Renderer {
                         self.text(name, &self.title_font, Rect { x, y: at.y + 7.0, w, h: 20.0 }, &white(a))?;
                         self.text(state, &self.small_font, Rect { x, y: at.y + 26.0, w, h: 18.0 }, &white(0.65 * a))?;
                     }
+                    Hit::Switch(i) if q.page != Page::Main => {
+                        let on = q.net.switches[i].1;
+                        c.FillRoundedRectangle(&at.rounded(at.h / 2.0), &solid(if on { 0.92 } else { 0.2 } + if lit { 0.06 } else { 0.0 })?);
+                        let d = at.h - 8.0;
+                        let knob = Rect { x: if on { at.x + at.w - d - 4.0 } else { at.x + 4.0 }, y: at.y + 4.0, w: d, h: d };
+                        let ink = if on { D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a } } else { white(0.9 * a) };
+                        c.FillRoundedRectangle(&knob.rounded(d / 2.0), &c.CreateSolidColorBrush(&ink, None)?);
+                    }
+                    Hit::Back => {
+                        self.text("\u{e72b}", &self.symbol_font, at, &white(0.95 * a))?;
+                        let title = if q.page == Page::Wifi { "Wi-Fi" } else { "Bluetooth" };
+                        self.text(title, &self.title_font, Rect { x: at.x + 46.0, w: 180.0, ..at }, &white(a))?;
+                    }
+                    Hit::Entry(i) => self.draw_entry(q, i, at, lit, a)?,
+                    Hit::Note => self.text(q.note(), &self.day_font, at, &white(0.65 * a))?,
+                    Hit::ListSettings => {
+                        let name = match q.page {
+                            _ if q.denied() => "Abrir los permisos de ubicación",
+                            Page::Wifi => "Más ajustes de Wi-Fi",
+                            _ => "Añadir o quitar dispositivos",
+                        };
+                        self.text(name, &self.day_font, at, &white(0.85 * a))?;
+                    }
+                    Hit::Battery => {
+                        let Some(b) = &q.battery else { continue };
+                        self.text(battery_glyph(b), &self.symbol_font, Rect { w: 44.0, ..at }, &white(a))?;
+                        let (x, w) = (at.x + 48.0, at.w - 56.0);
+                        let level = format!("{} %", b.percent);
+                        self.text(&level, &self.title_font, Rect { x, y: at.y + 4.0, w, h: 20.0 }, &white(a))?;
+                        self.text(&b.text(), &self.small_font, Rect { x, y: at.y + 23.0, w, h: 18.0 }, &white(0.65 * a))?;
+                    }
+                    // Drawn with its switch, of which it is the end.
+                    Hit::More(_) => {}
                     Hit::Switch(i) => {
+                        let more = p.popup.part(p.rect, Hit::More(i)).unwrap_or_default();
+                        let more_lit = hot == Some(Hit::More(i));
+                        let at = Rect { w: at.w + more.w, ..at };
                         let (kind, on) = q.net.switches[i];
                         let (glyph, name) = match kind {
                             Switch::Wifi => ("\u{e701}", "Wi-Fi"),
@@ -1407,7 +1501,13 @@ impl Renderer {
                         let dark = D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a };
                         let ink = if on { dark } else { white(0.95 * a) };
                         self.text(glyph, &self.symbol_font, Rect { w: 44.0, ..at }, &ink)?;
-                        self.text(name, &self.row_font, Rect { x: at.x + 44.0, w: at.w - 52.0, ..at }, &ink)?;
+                        self.text(name, &self.row_font, Rect { x: at.x + 42.0, w: at.w - 42.0 - more.w, ..at }, &ink)?;
+                        if more_lit {
+                            let spot = Rect { x: more.x + 2.0, y: more.y + 5.0, w: 30.0, h: 30.0 };
+                            let shade = D2D1_COLOR_F { a: 0.16 * a, ..ink };
+                            c.FillRoundedRectangle(&spot.rounded(15.0), &c.CreateSolidColorBrush(&shade, None)?);
+                        }
+                        self.text("\u{e76c}", &self.glyph_font, Rect { w: 34.0, ..more }, &ink)?;
                     }
                     Hit::Mute => self.text(sound_glyph(q.sound), &self.symbol_font, at, &white(a))?,
                     Hit::Slider => {
@@ -1429,7 +1529,8 @@ impl Renderer {
             }
             // Lines between network, sound and links.
             let top = p.popup.part(p.rect, Hit::Mute).map(|r| r.y - 8.5);
-            let bottom = p.popup.part(p.rect, Hit::SoundSettings).map(|r| r.y - 4.5);
+            let last = if q.page == Page::Main { Hit::SoundSettings } else { Hit::ListSettings };
+            let bottom = p.popup.part(p.rect, last).map(|r| r.y - 4.5);
             for y in [top, bottom].into_iter().flatten() {
                 let (from, to) = (p.rect.x + 16.0, p.rect.x + p.rect.w - 16.0);
                 c.DrawLine(Vector2 { X: from, Y: y }, Vector2 { X: to, Y: y }, &solid(0.14)?, 1.0, None);

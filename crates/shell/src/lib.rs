@@ -4,6 +4,8 @@ pub mod appbar;
 pub mod apps;
 pub mod audio;
 pub mod autostart;
+pub mod battery;
+pub mod bluetooth;
 pub mod clipboard;
 pub mod guard;
 pub mod icons;
@@ -19,6 +21,7 @@ pub mod taskbar;
 pub mod thumbs;
 pub mod tray;
 pub mod wallpaper;
+pub mod wifi;
 pub mod win_key;
 pub mod windows_list;
 

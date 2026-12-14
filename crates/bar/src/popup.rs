@@ -6,7 +6,8 @@ use crate::motion::Spring;
 use crate::render::Rect;
 use cornisa_shell::audio::Device;
 use cornisa_shell::media::Media;
-use cornisa_shell::net::Net;
+use cornisa_shell::battery::Battery;
+use cornisa_shell::net::{Found, Net, Switch};
 use cornisa_shell::start::Power;
 use cornisa_shell::thumbs::Thumb;
 
@@ -37,6 +38,12 @@ const NET_H: f32 = 52.0;
 const TILE_H: f32 = 40.0;
 const SLIDER_H: f32 = 44.0;
 const DEVICE_H: f32 = 32.0;
+const BATTERY_H: f32 = 46.0;
+/// A network or a Bluetooth device, and how many show.
+const ENTRY_H: f32 = 38.0;
+const MAX_ENTRIES: usize = 9;
+/// The end of a switch that opens its list.
+const MORE_W: f32 = 36.0;
 const MAX_DEVICES: usize = 6;
 const DAY_W: f32 = 40.0;
 const DAY_H: f32 = 34.0;
@@ -87,12 +94,77 @@ impl Row {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Page {
+    #[default]
+    Main,
+    /// The networks in reach.
+    Wifi,
+    /// The devices this computer knows.
+    Bluetooth,
+}
+
+impl Page {
+    pub fn of(s: Switch) -> Self {
+        if s == Switch::Wifi { Page::Wifi } else { Page::Bluetooth }
+    }
+
+    pub fn switch(self) -> Option<Switch> {
+        match self {
+            Page::Main => None,
+            Page::Wifi => Some(Switch::Wifi),
+            Page::Bluetooth => Some(Switch::Bluetooth),
+        }
+    }
+}
+
 /// Network and sound at a glance.
 pub struct Quick {
+    pub page: Page,
+    /// Laptops have one.
+    pub battery: Option<Battery>,
     pub net: Net,
     /// Level and mute; `None` without an output device.
     pub sound: Option<(f32, bool)>,
     pub devices: Vec<Device>,
+}
+
+impl Quick {
+    /// The switch of the open list, by position.
+    pub fn switch(&self) -> Option<usize> {
+        let s = self.page.switch()?;
+        self.net.switches.iter().position(|(o, _)| *o == s)
+    }
+
+    /// How many networks or devices show.
+    fn entries(&self) -> usize {
+        let on = self.switch().is_some_and(|i| self.net.switches[i].1);
+        let n = match self.page {
+            _ if !on => 0,
+            Page::Wifi => self.net.networks.all().len(),
+            _ => self.net.devices.all().len(),
+        };
+        n.min(MAX_ENTRIES)
+    }
+
+    /// Windows hides the networks until it is allowed to tell where the computer is.
+    pub fn denied(&self) -> bool {
+        self.page == Page::Wifi && self.net.networks == Found::Denied
+    }
+
+    /// What to say when there is nothing to choose from.
+    pub fn note(&self) -> &'static str {
+        let on = self.switch().is_some_and(|i| self.net.switches[i].1);
+        match self.page {
+            Page::Wifi if !on => "El Wi-Fi está apagado",
+            Page::Wifi if self.denied() => "Windows pide activar la ubicación para ver las redes",
+            Page::Wifi if self.net.networks == Found::Looking => "Buscando redes…",
+            Page::Wifi => "No hay redes cerca",
+            _ if !on => "El Bluetooth está apagado",
+            _ if self.net.devices == Found::Looking => "Buscando dispositivos…",
+            _ => "No hay dispositivos vinculados",
+        }
+    }
 }
 
 pub struct Player {
@@ -131,6 +203,17 @@ pub enum Hit {
     /// The line with the connection's name.
     Network,
     Switch(usize),
+    /// Opens the list of networks or devices of a switch.
+    More(usize),
+    /// Back from that list.
+    Back,
+    /// A network or device of the list.
+    Entry(usize),
+    /// Instead of them: why there are none.
+    Note,
+    /// Windows' settings for what the list is about.
+    ListSettings,
+    Battery,
     Mute,
     Slider,
     /// The slider of a menu row.
@@ -296,13 +379,32 @@ impl Popup {
                     y += h;
                     r
                 };
+                if q.page != Page::Main {
+                    let top = take(NET_H);
+                    out.push((Hit::Back, Rect { x: x + 2.0, y: top.y + 8.0, w: 36.0, h: 36.0 }));
+                    if let Some(i) = q.switch() {
+                        out.push((Hit::Switch(i), Rect { x: x + w - 54.0, y: top.y + 14.0, w: 46.0, h: 24.0 }));
+                    }
+                    match q.entries() {
+                        0 => out.push((Hit::Note, take(ENTRY_H))),
+                        n => out.extend((0..n).map(|i| (Hit::Entry(i), take(ENTRY_H)))),
+                    }
+                    take(LINE_H);
+                    out.push((Hit::ListSettings, take(ROW_H)));
+                    return out;
+                }
                 out.push((Hit::Network, take(NET_H)));
                 let n = q.net.switches.len();
                 if n > 0 {
                     let r = take(TILE_H + 6.0);
                     let each = (w - 6.0 * (n - 1) as f32) / n as f32;
                     let tile = |i: usize| Rect { x: x + i as f32 * (each + 6.0), w: each, h: TILE_H, ..r };
-                    out.extend((0..n).map(|i| (Hit::Switch(i), tile(i))));
+                    let more = |i: usize| Rect { x: tile(i).x + each - MORE_W, w: MORE_W, ..tile(i) };
+                    out.extend((0..n).map(|i| (Hit::More(i), more(i))));
+                    out.extend((0..n).map(|i| (Hit::Switch(i), Rect { w: each - MORE_W, ..tile(i) })));
+                }
+                if q.battery.is_some() {
+                    out.push((Hit::Battery, take(BATTERY_H)));
                 }
                 take(LINE_H);
                 if q.sound.is_some() {
@@ -409,11 +511,15 @@ fn size(body: &Body, text_w: f32, room: f32) -> (f32, f32) {
             let rows = icons.len().div_ceil(cols).max(1) as f32;
             ((cols as f32 * TRAY_CELL).max(196.0) + PAD * 2.0, rows * TRAY_CELL + TRAY_TIP + PAD * 2.0)
         }
+        Body::Quick(q) if q.page != Page::Main => {
+            (QUICK_W, NET_H + q.entries().max(1) as f32 * ENTRY_H + LINE_H + ROW_H + PAD * 2.0)
+        }
         Body::Quick(q) => {
+            let battery = if q.battery.is_some() { BATTERY_H } else { 0.0 };
             let tiles = if q.net.switches.is_empty() { 0.0 } else { TILE_H + 6.0 };
             let slider = if q.sound.is_some() { SLIDER_H } else { 0.0 };
             let devices = q.devices.len().min(MAX_DEVICES) as f32 * DEVICE_H;
-            (QUICK_W, NET_H + tiles + slider + devices + LINE_H * 2.0 + ROW_H + PAD * 2.0)
+            (QUICK_W, NET_H + tiles + battery + slider + devices + LINE_H * 2.0 + ROW_H + PAD * 2.0)
         }
         Body::Music(_) => (330.0, COVER + 16.0 + 32.0 + 42.0 + PAD * 2.0),
         Body::Calendar(_) => (DAY_W * 7.0 + PAD * 2.0, MONTH_H + NAMES_H + DAY_H * ROWS as f32 + PAD * 2.0),
@@ -485,10 +591,29 @@ mod tests {
 
     #[test]
     fn quick_controls_fit_and_do_not_overlap() {
-        use cornisa_shell::net::Switch;
+        for page in [Page::Wifi, Page::Bluetooth, Page::Main] {
+            quick_fits(page);
+        }
+    }
+
+    #[test]
+    fn a_list_says_why_it_is_empty() {
+        let net = |on, networks| Net { switches: vec![(Switch::Wifi, on)], networks, ..Net::default() };
+        let note = |net| Quick { page: Page::Wifi, battery: None, net, sound: None, devices: Vec::new() }.note();
+        assert_eq!(note(net(false, Found::Denied)), "El Wi-Fi está apagado");
+        assert_eq!(note(net(true, Found::Looking)), "Buscando redes…");
+        assert_eq!(note(net(true, Found::All(Vec::new()))), "No hay redes cerca");
+    }
+
+    fn quick_fits(page: Page) {
         let device = |i: usize| Device { id: i.to_string(), name: String::new(), current: i == 0 };
-        let net = Net { switches: vec![(Switch::Wifi, true), (Switch::Bluetooth, false)], ..Net::default() };
-        let q = Quick { net, sound: Some((0.5, false)), devices: (0..9).map(device).collect() };
+        let net = Net {
+            switches: vec![(Switch::Wifi, true), (Switch::Bluetooth, false)],
+            networks: Found::All(vec![Default::default(); 30]),
+            ..Net::default()
+        };
+        let battery = Some(Battery { percent: 50, plugged: false, charging: false, left: None });
+        let q = Quick { page, battery, net, sound: Some((0.5, false)), devices: (0..9).map(device).collect() };
         let p = Popup::new(String::new(), Body::Quick(q), 500.0, 0.0, 1000.0);
         let panel = p.rect(Side::Above(500.0));
         assert!(panel.h <= MAX_H);
@@ -499,6 +624,9 @@ mod tests {
                 let apart = ra.x + ra.w <= rb.x || rb.x + rb.w <= ra.x || ra.y + ra.h <= rb.y || rb.y + rb.h <= ra.y;
                 assert!(apart, "{a:?} overlaps {b:?}");
             }
+        }
+        if page != Page::Main {
+            return;
         }
         let r = p.part(panel, Hit::Slider).unwrap();
         assert_eq!(p.slider_value(Side::Above(500.0), r.x + r.w / 2.0), Some(0.5));
