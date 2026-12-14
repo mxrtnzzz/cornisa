@@ -26,7 +26,7 @@ use cornisa_shell::start::{self, Power};
 use cornisa_shell::stats::{self, Cpu, Gpu};
 use cornisa_shell::thumbs::Thumb;
 use cornisa_shell::win_key::Chord;
-use cornisa_shell::{appbar::AppBar, apps, guard, icons, intersects, net, tray, wallpaper, win_key, windows_list as wl, Pixels};
+use cornisa_shell::{appbar::AppBar, apps, drops, guard, icons, intersects, net, tray, wallpaper, win_key, windows_list as wl, Pixels};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{channel, Receiver};
@@ -101,6 +101,8 @@ const ABOVE: f32 = popup::MAX_H + popup::LIFT;
 const HSHELL_FLASH: u32 = 0x8006;
 /// How long a hidden bar comes out when that happens, ms.
 const CALL_SHOWN: u32 = 4000;
+/// How long files rest on an icon before its window comes forward, ms.
+const CARRY_WAIT: u32 = 500;
 /// How far the pointer moves before a press becomes a drag.
 const DRAG: f32 = 7.0;
 /// What stays at the screen edge to catch the pointer while the bar is hidden, physical px.
@@ -160,6 +162,8 @@ pub enum Event {
     Conceal,
     Move(f32, f32),
     Leave,
+    /// Something is carried over the bar, in screen px; `None` once it is gone.
+    Carry(Option<(i32, i32)>),
     Down(f32, f32),
     Up(f32, f32),
     Middle(f32, f32),
@@ -369,6 +373,8 @@ struct App {
     pressed: Option<usize>,
     drag: Option<Drag>,
     popup: Option<Popup>,
+    /// The pointer carries files or the like from another program.
+    carrying: bool,
     /// The icon was just clicked: no preview until the pointer goes elsewhere.
     quiet: bool,
     /// The panel is about to close unless the pointer comes back.
@@ -530,6 +536,10 @@ impl Hub {
     fn add(&mut self, screen: Option<String>, cfg: Config) -> Result<()> {
         let hwnd = create_window()?;
         let mut app = App::new(hwnd, self.compositor.clone(), screen, cfg)?;
+        let me = hwnd.0 as isize;
+        if let Err(e) = drops::listen(hwnd, move |at| push(me, Event::Carry(at))) {
+            cornisa_config::note!("cornisa: files cannot be carried over the bar: {e}");
+        }
         app.sync_widgets();
         app.refresh();
         app.settle();
@@ -972,6 +982,7 @@ impl App {
             pressed: None,
             drag: None,
             popup: None,
+            carrying: false,
             quiet: false,
             leaving: false,
             jump: Vec::new(),
@@ -2651,16 +2662,61 @@ impl App {
             self.stay_in_popup();
         } else if let Some(s) = now.filter(|_| !self.quiet) {
             if now != before {
-                if self.popup_open() {
+                // Just passing by with files must not bring windows forward.
+                if self.popup_open() && !self.carrying {
                     self.hint(s);
                 } else {
-                    unsafe { SetTimer(Some(self.hwnd), TIMER_HOVER, 350, None) };
+                    let wait = if self.carrying { CARRY_WAIT } else { 350 };
+                    unsafe { SetTimer(Some(self.hwnd), TIMER_HOVER, wait, None) };
                 }
             }
         } else if now.is_none() {
             self.stop_timer(TIMER_HOVER);
             self.leave_popup();
         }
+    }
+
+    /// The pointer touched the edge where the bar hides. Returns whether the bar is still hidden.
+    fn reveal_soon(&mut self) -> bool {
+        let away = self.shown.target == 0.0;
+        // Wait a moment: the pointer may just be passing by the edge.
+        if away && !self.reveal_pending {
+            self.reveal_pending = true;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_REVEAL, 120, None) };
+        }
+        away
+    }
+
+    /// Something is carried over the bar. Resting on an icon brings its window forward, to drop it there.
+    fn carry(&mut self, x: f32, y: f32) {
+        (self.carrying, self.tracking) = (true, true);
+        if self.reveal_soon() {
+            return;
+        }
+        let card = |a: &Self| a.popup.as_ref().and_then(|p| p.hot);
+        let before = card(self);
+        self.point_at(x, y);
+        if card(self) != before {
+            unsafe { SetTimer(Some(self.hwnd), TIMER_HOVER, CARRY_WAIT, None) };
+        }
+        self.dirty = true;
+    }
+
+    /// What is carried rested on an icon or a preview. Returns whether that brought a window forward.
+    fn carried_to(&mut self) -> bool {
+        let open = self.popup.as_ref().filter(|p| !p.closing());
+        let window = match (open, self.hot) {
+            (Some(Popup { body: Body::Cards(c), hot: Some(Hit::Card(i) | Hit::Close(i)), .. }), _) => Some(c[*i].hwnd),
+            // Among several, the user chooses in the previews.
+            (_, Some(i)) => Some(self.items[i].windows.as_slice()).filter(|w| w.len() == 1).map(|w| w[0]),
+            _ => None,
+        };
+        if let Some(h) = window {
+            wl::bring_under_drag(h);
+            self.quiet = true;
+            self.close_popup();
+        }
+        window.is_some()
     }
 
     /// Returns whether an icon is being dragged.
@@ -2793,12 +2849,7 @@ impl App {
                 if self.drag_to(x, y) || self.drag_widget_to(x, y) {
                     return;
                 }
-                if self.shown.target == 0.0 {
-                    // Wait a moment: the pointer may just be passing by the edge.
-                    if !self.reveal_pending {
-                        self.reveal_pending = true;
-                        unsafe { SetTimer(Some(self.hwnd), TIMER_REVEAL, 120, None) };
-                    }
+                if self.reveal_soon() {
                     return;
                 }
                 let inside = self.bar().contains(x, y);
@@ -2808,6 +2859,14 @@ impl App {
                 }
                 self.point_at(x, y);
                 self.dirty = true;
+            }
+            Event::Carry(Some((x, y))) => {
+                let at = ((x - self.frame.left) as f32 / self.scale, (y - self.frame.top) as f32 / self.scale);
+                self.carry(at.0, at.1);
+            }
+            Event::Carry(None) => {
+                self.carrying = false;
+                self.handle(Event::Leave);
             }
             Event::Leave => {
                 self.tracking = false;
@@ -2962,6 +3021,9 @@ impl App {
             }
             Event::Hover => {
                 self.stop_timer(TIMER_HOVER);
+                if self.carrying && self.carried_to() {
+                    return;
+                }
                 if let Some(s) = self.spot().filter(|_| !self.quiet && self.pressed.is_none() && !self.stays_open()) {
                     self.hint(s);
                 }
@@ -3102,6 +3164,7 @@ impl Drop for App {
                 let _ = UnhookWinEvent(h);
             }
             let _ = DeregisterShellHookWindow(self.hwnd);
+            drops::stop(self.hwnd);
             self.appbar = None;
             self.renderer = None;
             let _ = DestroyWindow(self.hwnd);

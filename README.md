@@ -63,6 +63,8 @@ powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
   ventana se mueve arrastrándola por arriba y se puede usar con el teclado (Tab, flechas, Espacio, Escape).
 - **Rueda sobre un icono:** sube o baja el volumen solo de esa app.
 - **Arrastrar un icono:** cambia el orden. El de las apps fijadas se guarda.
+- **Llevar un archivo sobre un icono:** tras medio segundo, la ventana de esa app sale al frente para que lo sueltes dentro. Si
+  tiene varias, salen sus miniaturas: déjalo un momento sobre la que quieras. Vale también para texto o imágenes.
 - **Un icono iluminado en naranja:** una ventana de esa app te reclama, por ejemplo por un mensaje nuevo. Un clic te lleva a
   ella, aunque haya varias, y la luz se apaga al abrirla. Si la barra está oculta automáticamente, se asoma unos segundos.
 - Los puntos bajo un icono indican una ventana o varias; se atenúan si están todas minimizadas.

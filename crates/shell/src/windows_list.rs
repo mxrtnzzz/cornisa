@@ -144,6 +144,12 @@ pub fn take_front(h: HWND) -> bool {
     }
 }
 
+/// Bring a window forward while the pointer carries something from another program.
+pub fn bring_under_drag(h: isize) {
+    activate_or_minimize(h, false);
+    take_front(unsafe { GetLastActivePopup(hwnd(h)) });
+}
+
 /// Ask a window to close, as its own close button would (it may show a "save?" prompt).
 pub fn close(h: isize) {
     unsafe {

@@ -7,6 +7,7 @@ pub mod autostart;
 pub mod battery;
 pub mod bluetooth;
 pub mod clipboard;
+pub mod drops;
 pub mod guard;
 pub mod icons;
 pub mod jump;
