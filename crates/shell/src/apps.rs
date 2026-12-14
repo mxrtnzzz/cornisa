@@ -91,6 +91,23 @@ pub fn known_folder_path(id: &str) -> Option<String> {
     }
 }
 
+/// The other way round: how Windows names the program with this path.
+pub fn known_folder_id(path: &str) -> Option<String> {
+    // The x86 ones first: on a 64-bit Windows no other contains them.
+    const FOLDERS: [&str; 5] = [
+        "{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}",
+        "{6D809377-6AF0-444B-8957-A3773F02200E}",
+        "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}",
+        "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}",
+        "{F38BF404-1D43-42F2-9305-67DE0B28FC23}",
+    ];
+    let path = path.to_lowercase();
+    FOLDERS.iter().find_map(|f| {
+        let base = known_folder_path(&format!("{f}\\"))?.to_lowercase();
+        path.strip_prefix(&base).map(|rest| format!("{f}\\{rest}"))
+    })
+}
+
 /// `AnthropicPBC.Claude_fnn82j28hfe8t` from the path of a file inside that package, which has its
 /// version and more in the middle.
 fn package_family(exe: &str) -> Option<String> {
@@ -111,6 +128,11 @@ pub fn instead_of(exe: &str) -> Option<String> {
 /// What windows of the application in the Apps folder with this target have as `App::id`.
 pub fn id_of(target: &str) -> String {
     target.strip_prefix(FOLDER).unwrap_or(target).to_lowercase()
+}
+
+/// The id of an application installed as a package, from what starts it.
+pub fn packaged(target: &str) -> Option<String> {
+    target.strip_prefix(FOLDER).filter(|id| id.contains('!')).map(str::to_owned)
 }
 
 /// Start an application (or another window of it). Runs aside: it can take a while.
@@ -147,6 +169,9 @@ mod tests {
         let p = known_folder_path(r"{6D809377-6AF0-444B-8957-A3773F02200E}\App\app.exe").unwrap();
         assert!(p.ends_with(r"Program Files\App\app.exe"), "{p}");
         assert_eq!(known_folder_path(r"C:\App\app.exe").as_deref(), Some(r"C:\App\app.exe"));
+        let id = known_folder_id(&p).unwrap();
+        assert!(id.eq_ignore_ascii_case(r"{6D809377-6AF0-444B-8957-A3773F02200E}\App\app.exe"), "{id}");
+        assert_eq!(known_folder_id(r"C:\App\app.exe"), None);
         assert_eq!(known_folder_path("MSEdge"), None);
         assert_eq!(known_folder_path("Some.Store_app!App"), None);
     }

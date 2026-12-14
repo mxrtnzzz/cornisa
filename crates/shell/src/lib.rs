@@ -7,6 +7,7 @@ pub mod autostart;
 pub mod clipboard;
 pub mod guard;
 pub mod icons;
+pub mod jump;
 pub mod media;
 pub mod monitors;
 pub mod net;

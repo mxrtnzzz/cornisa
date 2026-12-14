@@ -22,7 +22,12 @@ const LINE_H: f32 = 9.0;
 /// Distance between the panel and the bar.
 pub const LIFT: f32 = 8.0;
 /// Tallest panel the window has room for.
-pub const MAX_H: f32 = 410.0;
+pub const MAX_H: f32 = 560.0;
+/// Rows that fit above the usual ones of an application's menu.
+pub const EXTRA_ROWS: usize = 7;
+/// In the file explorer's: its folders, and then the title and this many recent files.
+pub const PLACES: usize = 8;
+pub const EXPLORER_RECENT: usize = 3;
 /// Tray icons: cell size and columns.
 const TRAY_CELL: f32 = 40.0;
 const TRAY_COLS: usize = 6;
@@ -43,6 +48,8 @@ pub const COVER: f32 = 84.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Open,
+    /// A recent file or a task of the application, by position. The title above them does nothing.
+    Jump(usize),
     TogglePin,
     CloseAll,
     HideTaskbar,
@@ -418,7 +425,7 @@ fn size(body: &Body, text_w: f32, room: f32) -> (f32, f32) {
         }
         Body::Menu(r) => {
             let lines = r.iter().filter(|r| r.divided).count() as f32;
-            ((text_w + 62.0).max(190.0) + PAD * 2.0, ROW_H * r.len() as f32 + LINE_H * lines + PAD * 2.0)
+            ((text_w + 62.0).clamp(190.0, 360.0) + PAD * 2.0, ROW_H * r.len() as f32 + LINE_H * lines + PAD * 2.0)
         }
     }
 }
@@ -432,6 +439,17 @@ fn clamp_centre(centre: f32, w: f32, room: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fullest_application_menu_fits() {
+        let most = EXTRA_ROWS.max(PLACES + 1 + EXPLORER_RECENT);
+        let mut rows: Vec<Row> = (0..most + 3).map(|i| Row::new("a", Action::Jump(i))).collect();
+        for i in [4, 7, 9] {
+            rows[i].divided = true;
+        }
+        let p = Popup::new(String::new(), Body::Menu(rows), 500.0, 100.0, 1000.0);
+        assert!(p.zone(Side::Above(500.0)).h <= MAX_H + LIFT);
+    }
 
     fn menu() -> Popup {
         let mut rows =

@@ -17,6 +17,7 @@ use cornisa_config::{Align, Bars, Config, Edge, Pin, Widget as Kind, Windows};
 use crate::guardian::Guardian;
 use cornisa_shell::taskbar::{self, Mode};
 use cornisa_shell::audio::{AppVolume, Audio, DEVICES_CHANGED};
+use cornisa_shell::jump;
 use cornisa_shell::media::{self, Command, Media};
 use cornisa_shell::monitors::{self, Monitor};
 use cornisa_shell::net::{Link, Net};
@@ -27,7 +28,8 @@ use cornisa_shell::win_key::Chord;
 use cornisa_shell::{appbar::AppBar, apps, guard, icons, intersects, net, tray, wallpaper, win_key, windows_list as wl, Pixels};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::time::Instant;
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
 use windows::core::{w, Error, Result, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::{GetDateFormatEx, GetTimeFormatEx, ENUM_DATE_FORMATS_FLAGS, TIME_NOSECONDS};
@@ -357,6 +359,10 @@ struct App {
     quiet: bool,
     /// The panel is about to close unless the pointer comes back.
     leaving: bool,
+    /// Recent files and tasks of the application whose menu is open.
+    jump: Vec<jump::Item>,
+    /// Those still being read, for the application with this id.
+    reading: Option<(String, Receiver<jump::List>)>,
     /// The window in front before a menu took the keyboard.
     before_menu: isize,
     /// Asking a window for its application is slow, and the answer does not change.
@@ -936,6 +942,8 @@ impl App {
             popup: None,
             quiet: false,
             leaving: false,
+            jump: Vec::new(),
+            reading: None,
             before_menu: 0,
             known: HashMap::new(),
             titles: HashMap::new(),
@@ -2230,18 +2238,22 @@ impl App {
     fn open_menu(&mut self, item: Option<usize>, x: f32) {
         let (owner, rows, centre) = match item {
             Some(i) => {
+                let id = self.items[i].app.id.clone();
+                let jump = self.jump_of(i);
+                let mut rows = self.jump_rows(jump);
                 let it = &self.items[i];
                 let n = it.windows.len();
-                let mut rows = Vec::new();
                 if it.app.target.is_some() {
-                    rows.push(Row::new(if n > 0 { "Abrir otra ventana" } else { "Abrir" }, Action::Open));
+                    let divided = !rows.is_empty();
+                    let open = if n > 0 { "Abrir otra ventana" } else { "Abrir" };
+                    rows.push(Row { divided, ..Row::new(open, Action::Open) });
                     rows.push(Row::new(if it.pinned { "Desfijar de Cornisa" } else { "Fijar en Cornisa" }, Action::TogglePin));
                 }
                 if n > 0 {
                     let label = if n == 1 { "Cerrar ventana".into() } else { format!("Cerrar las {n} ventanas") };
                     rows.push(Row { divided: !rows.is_empty(), ..Row::new(label, Action::CloseAll) });
                 }
-                (it.app.id.clone(), rows, self.centre_of(i))
+                (id, rows, self.centre_of(i))
             }
             None => {
                 let replaced = self.mode != Mode::Shown;
@@ -2262,6 +2274,58 @@ impl App {
         if !rows.is_empty() {
             self.show_panel(owner, Body::Menu(rows), centre);
         }
+    }
+
+    /// Recent files and tasks of an application. Nearly always there at once; when Windows takes
+    /// longer the menu opens without them, and they join it as soon as they come.
+    fn jump_of(&mut self, i: usize) -> jump::List {
+        let (app, window) = (self.items[i].app.clone(), self.hwnd.0 as isize);
+        let id = app.id.clone();
+        if let Some((_, r)) = self.reading.take_if(|(of, _)| *of == id) {
+            if let Ok(l) = r.try_recv() {
+                return l;
+            }
+        }
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            let _ = send.send(jump::list(&app, popup::EXTRA_ROWS));
+            unsafe { _ = PostMessageW(Some(wl::hwnd(window)), WM_START_DATA, WPARAM(0), LPARAM(0)) };
+        });
+        match receive.recv_timeout(Duration::from_millis(120)) {
+            Ok(l) => l,
+            Err(_) => {
+                self.reading = Some((id, receive));
+                jump::List::default()
+            }
+        }
+    }
+
+    /// The tasks come last, next to the other commands.
+    fn jump_rows(&mut self, mut l: jump::List) -> Vec<Row> {
+        if l.places.is_empty() {
+            // With files there is also a title, and they leave room for a few tasks.
+            l.tasks.truncate(if l.recent.is_empty() { popup::EXTRA_ROWS } else { 3 });
+            l.recent.truncate(popup::EXTRA_ROWS - 1 - l.tasks.len().min(popup::EXTRA_ROWS - 1));
+        } else {
+            l.places.truncate(popup::PLACES);
+            l.recent.truncate(popup::EXPLORER_RECENT);
+            l.tasks.clear();
+        }
+        self.jump.clear();
+        let mut rows: Vec<Row> = Vec::new();
+        for (title, items) in [("", l.places), ("Recientes", l.recent), ("", l.tasks)] {
+            let mut divided = !rows.is_empty();
+            if !title.is_empty() && !items.is_empty() {
+                rows.push(Row { enabled: false, divided, ..Row::new(title, Action::Jump(usize::MAX)) });
+                divided = false;
+            }
+            for item in items {
+                rows.push(Row { divided, ..Row::new(&item.name, Action::Jump(self.jump.len())) });
+                self.jump.push(item);
+                divided = false;
+            }
+        }
+        rows
     }
 
     /// Show a panel that stays until the user is done with it.
@@ -2299,7 +2363,7 @@ impl App {
         }
         let owner = self.popup.as_ref().map(|p| p.owner.clone()).unwrap_or_default();
         let item = self.items.iter().position(|i| i.app.id == owner);
-        if matches!(action, Action::Open | Action::Tool(_) | Action::Prefs) {
+        if matches!(action, Action::Open | Action::Jump(_) | Action::Tool(_) | Action::Prefs) {
             // Keep the foreground: Windows only lets the program in front bring another one forward.
             self.close_popup();
         } else {
@@ -2307,6 +2371,11 @@ impl App {
         }
         match (action, item) {
             (Action::Open, Some(i)) => self.launch(i),
+            (Action::Jump(n), Some(i)) => {
+                if let Some(item) = self.jump.get(n) {
+                    jump::open(item, &self.items[i].app);
+                }
+            }
             (Action::TogglePin, Some(i)) => {
                 self.items[i].pinned = !self.items[i].pinned;
                 self.save_config();
@@ -2555,7 +2624,16 @@ impl App {
             Event::Media => self.media_changed(),
             Event::Stats => self.read_meters(),
             // For the Start menu.
-            Event::Start(_) | Event::Prefs | Event::Chord(_) | Event::StartData | Event::Char(_) => {}
+            Event::StartData => {
+                let open = self.popup.as_ref().filter(|p| p.is_menu() && !p.closing()).map(|p| p.owner.clone());
+                let wanted = self.reading.as_ref().is_some_and(|(of, _)| Some(of) == open.as_ref());
+                let item = open.and_then(|o| self.items.iter().position(|i| i.app.id == o));
+                match item {
+                    Some(i) if wanted => self.open_menu(Some(i), 0.0),
+                    _ => self.reading = None,
+                }
+            }
+            Event::Start(_) | Event::Prefs | Event::Chord(_) | Event::Char(_) => {}
             Event::PlayerTick => {
                 self.run_player();
                 self.dirty = true;

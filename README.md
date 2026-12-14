@@ -46,14 +46,15 @@ powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
   estar activado en sus ajustes.
 - **Teclas de volumen:** muestran el nivel en la barra en vez del aviso de Windows.
 - Cada uno se devuelve a Windows en *Ajustes…* › *Menús de Windows*. Las demás
-  combinaciones siguen siendo de Windows. Sobre un juego a pantalla completa, Win+A, Win+X y el volumen también; y si la
+  combinaciones siguen siendo de Windows. Sobre un juego a pantalla completa, las teclas de volumen también; y si la
   ventana activa es de administrador, todas, porque Windows no deja ver sus teclas.
 - **Botón Buscar:** lo mismo, directo a la búsqueda.
 - **Clic** en un icono: abre la app; si tiene una ventana, la trae al frente o la minimiza; si tiene varias, muestra sus
   miniaturas para elegir.
 - **Clic con la rueda:** abre otra ventana de la app.
 - **Ratón encima:** miniaturas en vivo de sus ventanas, cada una con su botón de cerrar.
-- **Clic derecho en un icono:** abrir otra ventana, fijar o desfijar, y cerrar.
+- **Clic derecho en un icono:** sus archivos recientes y sus tareas (*Nueva ventana privada*…), los mismos que enseña la
+  barra de Windows; en el Explorador, Descargas, Escritorio, tus carpetas ancladas y 3 archivos recientes. Y abrir otra ventana, fijar o desfijar, y cerrar.
 - **Clic derecho en el reloj o en un hueco:** difuminado del cristal, ocultar la barra de Windows, ocultar Cornisa
   automáticamente (reaparece al llevar el ratón al borde), *Ajustes…* y salir.
 - **Ajustes…:** posición, tamaño, cristal, widgets, botones y menús. Cada cambio se ve al momento y se guarda solo. La
@@ -71,11 +72,15 @@ powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
 - **Red y volumen:** abren los controles rápidos (conexión, volumen, salida de sonido y, si el PC los tiene, Wi-Fi y
   Bluetooth). La rueda sobre el altavoz cambia el volumen general.
 - **Calendario:** la rueda cambia de mes y un clic en el título vuelve al actual.
-- La barra se oculta sola delante de juegos y vídeos a pantalla completa.
+- La barra se oculta sola delante de juegos y vídeos a pantalla completa. La tecla Windows abre Inicio encima del juego, y
+  la barra se ve mientras esté abierto.
 
 ## Configuración
 
 Se cambia en *Ajustes…* y se guarda en `%APPDATA%\Cornisa\config.json`, que también se puede editar a mano. Lo que falte usa el valor por defecto. Se lee al arrancar.
+
+Lo que falla se apunta en `cornisa.log`, en la misma carpeta. Los dos se abren desde *Ajustes…* › *General*, donde también
+sale la versión.
 
 ```json
 {
