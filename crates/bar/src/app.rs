@@ -218,6 +218,12 @@ pub fn push(to: isize, e: Event) {
     }
 }
 
+/// The window to give the keyboard back to: the one in front, or the last that was when it is ours.
+pub fn outside() -> isize {
+    let fg = unsafe { GetForegroundWindow() };
+    if is_ours(fg) { RECENT.with_borrow(|r| r.first().copied().unwrap_or(0)) } else { fg.0 as isize }
+}
+
 #[derive(Default)]
 struct Meters {
     cpu: Cpu,
@@ -378,6 +384,8 @@ struct App {
     date: String,
     clock_w: f32,
     hidden: bool,
+    /// A menu of ours is open on this screen: the bar shows with it, even over a game.
+    called: bool,
     dirty: bool,
     moving: bool,
     follow: Option<(u32, HWINEVENTHOOK)>,
@@ -540,8 +548,8 @@ impl Hub {
         clicked.or_else(|| self.bars.iter().position(under)).unwrap_or(0)
     }
 
-    /// The shortcuts to take from Windows now. Over a game in full screen there is no bar to show a
-    /// panel, so those stay Windows'.
+    /// The shortcuts to take from Windows now. Over a game in full screen the volume stays Windows':
+    /// showing the bar for it would take the screen from the game.
     fn shortcuts(&self) -> u32 {
         if std::env::var_os("CORNISA_TEST").is_some() {
             return 0;
@@ -550,8 +558,8 @@ impl Hub {
         let sound = self.bars[0].level.is_some();
         let all = [
             (Chord::Start, c.win_key),
-            (Chord::Quick, c.menus.quick && bar),
-            (Chord::Tools, c.menus.tools && bar),
+            (Chord::Quick, c.menus.quick),
+            (Chord::Tools, c.menus.tools),
             (Chord::Notices, c.menus.notices),
             (Chord::Clipboard, c.menus.clipboard),
             (Chord::Next, c.menus.switcher),
@@ -564,7 +572,11 @@ impl Hub {
         let at = self.bar_for(to);
         match c {
             Chord::Start => self.toggle_start(to, false),
-            Chord::Quick | Chord::Tools | Chord::Louder | Chord::Quieter | Chord::Mute => {
+            Chord::Quick | Chord::Tools => {
+                self.bars[at].call(true);
+                self.bars[at].chord(c);
+            }
+            Chord::Louder | Chord::Quieter | Chord::Mute => {
                 let at = if self.bars[at].hidden { self.bars.iter().position(|b| !b.hidden) } else { Some(at) };
                 if let Some(i) = at {
                     self.bars[i].chord(c);
@@ -628,6 +640,40 @@ impl Hub {
         let made = create_start_window(w!("Ajustes de Cornisa"))
             .and_then(|w| Prefs::new(w, &self.compositor, cfg, bar.monitor, scale, several));
         self.opened(made.map(|p| Box::new(p) as Box<dyn Pane>));
+    }
+
+    /// The screen changed. A game in full screen does that when it lets go, right after one of our
+    /// menus opens over it: the menu stays, or opens again when its place is no longer the same.
+    /// False when nothing is left to do about this window.
+    fn moved(&mut self, to: isize) -> bool {
+        let window = wl::hwnd(to);
+        let again = if let Some(s) = self.start.as_mut().filter(|s| s.window == window) {
+            if s.screen == monitors::under(window) || s.closing() {
+                return false;
+            }
+            s.close(false);
+            Some(Event::Start(s.searching))
+        } else if let Some(p) = self.panes.iter_mut().find(|p| p.stage().window == window) {
+            if p.stage().screen == monitors::under(window) || p.stage().closing() {
+                return false;
+            }
+            match p.chord() {
+                Some(c @ (Chord::Notices | Chord::Clipboard)) => {
+                    p.stage_mut().close(false);
+                    Some(Event::Chord(c))
+                }
+                _ => return true,
+            }
+        } else {
+            return true;
+        };
+        for b in &mut self.bars {
+            b.place();
+        }
+        if let Some(e) = again {
+            push(0, e);
+        }
+        false
     }
 
     fn opened(&mut self, made: Result<Box<dyn Pane>>) {
@@ -704,6 +750,9 @@ impl Hub {
                     self.prefs(to);
                     continue;
                 }
+                if matches!(e, Event::Display) && !self.moved(to) {
+                    continue;
+                }
                 if let Event::Config(..) = e {
                     self.panes.iter_mut().for_each(|p| p.handle(e.clone()));
                 }
@@ -748,7 +797,11 @@ impl Hub {
                 }
             }
             self.panes.retain(|p| !p.stage().gone());
+            let mut open: Vec<RECT> = self.start.iter().filter(|s| !s.closing()).map(|s| s.screen).collect();
+            let menus = self.panes.iter().filter(|p| !p.stage().closing() && p.chord() != Some(Chord::Next));
+            open.extend(menus.map(|p| p.stage().screen));
             for b in &mut self.bars {
+                b.call(b.stays_open() || open.contains(&b.monitor));
                 b.moving = b.step(dt) && !b.hidden;
                 if b.moving || b.dirty {
                     b.render();
@@ -903,6 +956,7 @@ impl App {
             date: String::new(),
             clock_w: 60.0,
             hidden: false,
+            called: false,
             dirty: true,
             moving: false,
             follow: None,
@@ -1006,6 +1060,14 @@ impl App {
             self.shown.target = 1.0;
         }
         self.refresh();
+    }
+
+    /// A menu of ours opened or closed on this screen.
+    fn call(&mut self, called: bool) {
+        if called != self.called {
+            self.called = called;
+            self.refresh();
+        }
     }
 
     fn conceal_soon(&self) {
@@ -1408,10 +1470,18 @@ impl App {
             self.load_wallpaper();
         }
 
-        let hide = wl::fullscreen_on(&list, &self.monitor);
+        let hide = !self.called && wl::fullscreen_on(&list, &self.monitor);
         if hide != self.hidden {
             self.hidden = hide;
-            unsafe { _ = ShowWindow(self.hwnd, if hide { SW_HIDE } else { SW_SHOWNOACTIVATE }) };
+            unsafe {
+                if hide {
+                    let _ = ShowWindow(self.hwnd, SW_HIDE);
+                } else {
+                    // Above a game that is also always on top.
+                    let f = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+                    let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, f);
+                }
+            }
         }
         self.follow_wallpaper();
         self.run_meters();
@@ -2198,10 +2268,11 @@ impl App {
     fn show_panel(&mut self, owner: String, body: Body, centre: f32) {
         // Taking the keyboard is what lets Escape, the arrows or a click elsewhere close the menu.
         unsafe {
+            // Also from another menu of ours, which closes when it loses it.
             let fg = GetForegroundWindow();
-            if !is_ours(fg) {
+            if fg != self.hwnd {
                 self.before_menu = fg.0 as isize;
-                let _ = SetForegroundWindow(self.hwnd);
+                wl::take_front(self.hwnd);
             }
         }
         self.show_popup(owner, body, centre);
@@ -2212,7 +2283,10 @@ impl App {
         self.close_popup();
         unsafe {
             if GetForegroundWindow() == self.hwnd {
-                let _ = SetForegroundWindow(wl::hwnd(self.before_menu));
+                let before = wl::hwnd(self.before_menu);
+                // A menu of ours that has closed since then.
+                let there = IsWindowVisible(before).as_bool();
+                let _ = SetForegroundWindow(if there { before } else { wl::hwnd(outside()) });
             }
         }
     }

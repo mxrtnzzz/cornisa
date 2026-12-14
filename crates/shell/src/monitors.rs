@@ -1,8 +1,10 @@
 //! The screens of this computer.
 
 use windows::core::BOOL;
-use windows::Win32::Foundation::{LPARAM, RECT};
-use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
+};
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -11,6 +13,13 @@ pub struct Monitor {
     pub name: String,
     pub rect: RECT,
     pub primary: bool,
+}
+
+/// The whole screen this window is on.
+pub fn under(window: HWND) -> RECT {
+    let mut i = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { _ = GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mut i) };
+    i.rcMonitor
 }
 
 /// Primary first.

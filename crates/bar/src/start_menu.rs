@@ -1,13 +1,13 @@
 //! Cornisa's Start menu and search. Its window exists only while it is open, so it costs no memory
 //! the rest of the time; the list of applications and their icons are kept to open it at once.
 
-use crate::app::{push, Event};
+use crate::app::{outside, push, Event};
 use crate::motion::Spring;
 use crate::render::{CellLook, Rect, Renderer, StartCell, StartScene, SHADOW};
 use cornisa_config::{Config, Pin};
 use cornisa_shell::start::{self, Entry, Kind, Power};
-use cornisa_shell::windows_list::hwnd;
-use cornisa_shell::{apps, icons, Pixels};
+use cornisa_shell::windows_list::{hwnd, take_front};
+use cornisa_shell::{apps, icons, monitors, Pixels};
 use std::collections::HashMap;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::Mutex;
@@ -151,7 +151,7 @@ pub struct StartMenu {
     panel: Rect,
     cfg: Config,
     /// Opened from the search button: without the long list.
-    searching: bool,
+    pub searching: bool,
     query: String,
     /// The whole text is selected: typing replaces it.
     selected_all: bool,
@@ -172,6 +172,8 @@ pub struct StartMenu {
     user: String,
     /// Window in front before opening.
     before: isize,
+    /// The screen it was made for.
+    pub screen: RECT,
     from_top: bool,
     pub dirty: bool,
     pub moving: bool,
@@ -195,7 +197,7 @@ impl StartMenu {
         let x = (p.centre - ww / 2).clamp(p.monitor.left, (p.monitor.right - ww).max(p.monitor.left));
         let gap = px(10.0 - SHADOW);
         let y = if p.top { p.edge + gap } else { p.edge - gap - wh };
-        let before = unsafe { GetForegroundWindow() }.0 as isize;
+        let before = outside();
         unsafe { SetWindowPos(window, Some(HWND_TOPMOST), x, y, ww, wh, SWP_NOACTIVATE)? };
         let renderer = Renderer::new(window, compositor, (ww as u32, wh as u32), p.scale, &cfg)?;
         let ask = worker(window.0 as isize, (ICON * p.scale).round() as u32);
@@ -226,6 +228,7 @@ impl StartMenu {
             ask,
             user: start::user_name(),
             before,
+            screen: monitors::under(window),
             from_top: p.top,
             dirty: true,
             moving: false,
@@ -234,7 +237,7 @@ impl StartMenu {
         m.render();
         unsafe {
             let _ = ShowWindow(window, SW_SHOW);
-            let _ = SetForegroundWindow(window);
+            take_front(window);
             let _ = SetFocus(Some(window));
         }
         Ok(m)

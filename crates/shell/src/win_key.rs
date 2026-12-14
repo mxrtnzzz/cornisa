@@ -16,6 +16,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Marks the keys sent from here.
 const OURS: usize = 0x436F_726E;
 const WM_PASS: u32 = WM_APP + 1;
+/// A shortcut that works comes back in a few milliseconds.
+const SIGNAL_WAIT_MS: u32 = 80;
 
 /// What was pressed. The listener gets its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,6 +70,8 @@ static WANTED: AtomicU32 = AtomicU32::new(0);
 static HELD: AtomicU32 = AtomicU32::new(0);
 /// The Alt+Tab window is open.
 static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// Signals sent whose shortcut has not come back yet.
+static SENT: AtomicU32 = AtomicU32::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 static LISTENER: (AtomicIsize, AtomicU32) = (AtomicIsize::new(0), AtomicU32::new(0));
 
@@ -155,9 +159,18 @@ unsafe fn thread() {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             match msg.message {
+                // One that comes after its wait was already answered.
+                WM_HOTKEY if SENT.load(Relaxed) == 0 => {}
                 WM_HOTKEY => {
+                    SENT.fetch_sub(1, Relaxed);
                     let _ = AllowSetForegroundWindow(std::process::id());
                     tell(WANTED.swap(Chord::Start as u32, Relaxed));
+                }
+                WM_TIMER => {
+                    let _ = KillTimer(None, msg.wParam.0);
+                    if SENT.swap(0, Relaxed) > 0 {
+                        tell(WANTED.swap(Chord::Start as u32, Relaxed));
+                    }
                 }
                 WM_PASS => tell(msg.wParam.0 as u32),
                 _ => _ = DispatchMessageW(&msg),
@@ -175,7 +188,18 @@ fn signal(chord: Chord) -> bool {
     }
     WANTED.store(chord as u32, Relaxed);
     let keys = [input(key, KEYBD_EVENT_FLAGS(0)), input(key, KEYEVENTF_KEYUP)];
-    unsafe { SendInput(&keys, std::mem::size_of::<INPUT>() as i32) == 2 }
+    unsafe {
+        // Some games switch off every shortcut of other programs while they are in front. The keys
+        // are gone from Windows by then, so without the shortcut the menu is opened all the same.
+        SENT.fetch_add(1, Relaxed);
+        let sent = SendInput(&keys, std::mem::size_of::<INPUT>() as i32) == 2;
+        if sent {
+            SetTimer(None, 0, SIGNAL_WAIT_MS, None);
+        } else {
+            SENT.fetch_sub(1, Relaxed);
+        }
+        sent
+    }
 }
 
 /// What a pressed key means for us, if anything; done here. True = keep it from Windows.

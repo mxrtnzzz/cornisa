@@ -8,6 +8,7 @@ use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug)]
@@ -130,6 +131,19 @@ pub fn activate_or_minimize(h: isize, is_active: bool) {
     }
 }
 
+/// Put a window of ours in front and give it the keyboard. A game in full screen only lets go of the
+/// screen when another window really takes its place, and Windows may refuse that to a program that
+/// did not receive the last key or click. An empty input of our own makes it the one that did.
+pub fn take_front(h: HWND) -> bool {
+    unsafe {
+        let ahead = || SetForegroundWindow(h).as_bool() && GetForegroundWindow() == h;
+        ahead() || {
+            SendInput(&[INPUT::default()], std::mem::size_of::<INPUT>() as i32);
+            ahead()
+        }
+    }
+}
+
 /// Ask a window to close, as its own close button would (it may show a "save?" prompt).
 pub fn close(h: isize) {
     unsafe {
@@ -140,6 +154,12 @@ pub fn close(h: isize) {
 /// Does this window cover the whole monitor, as a game or a video does?
 fn fills(h: HWND, monitor: &RECT) -> bool {
     if h.is_invalid() || cloaked(h) {
+        return false;
+    }
+    // Layers that let every click through, such as the frame of a program that records the screen or an
+    // overlay: whatever is below is what the user sees.
+    let ex = WINDOW_EX_STYLE(unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32);
+    if ex.contains(WS_EX_TRANSPARENT | WS_EX_LAYERED) {
         return false;
     }
     // With no strip reserved, a maximized window covers the monitor too, but it keeps its frame.
