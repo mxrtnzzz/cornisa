@@ -4,8 +4,16 @@ Barra flotante de cristal para Windows 11, en Rust nativo (sin WebView). Toma la
 [Lucent Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian) sin copiar su código ni sus recursos, y el
 aspecto «cristal líquido» de Luces.
 
+![La barra de Cornisa](docs/barra.png)
+
 Una barra en cada pantalla que sustituye a la taskbar de Windows: apps fijadas y abiertas,
 miniaturas, menú Inicio y buscador, widgets, bandeja, red, volumen y calendario.
+
+## Descargar
+
+Baja `cornisa-setup-0.1.0.exe` de la [última versión](https://github.com/mxrtnzzz/cornisa/releases/latest) y ábrelo. Instala
+Cornisa solo para tu usuario, sin permisos de administrador. Windows SmartScreen puede avisar porque el instalador no
+está firmado: pulsa *Más información* y *Ejecutar de todas formas*.
 
 ## Recuperar la taskbar de Windows
 
@@ -179,3 +187,7 @@ el registro. El valor original se anota antes en `%APPDATA%\Cornisa\taskbar-orig
 | `crates/guardian` | Oculta la taskbar y garantiza que vuelva (`cornisa-guardian.exe`) |
 | `crates/setup` | Instalador y desinstalador |
 | `assets`, `tools` | Icono, el guion que lo dibuja y el que crea el instalador |
+
+## Licencia
+
+A tu elección, [MIT](LICENSE-MIT) o [Apache 2.0](LICENSE-APACHE).

@@ -7,6 +7,8 @@ default-members = ["crates/bar", "crates/guardian"]
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/mxrtnzzz/cornisa"
 
 [workspace.dependencies]
 windows = "0.62"
