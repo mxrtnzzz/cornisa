@@ -42,6 +42,22 @@ El instalador se crea en `dist` con:
 powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
 ```
 
+Si existe `..\cornisa-files` con Cornisa Files compilado (`cargo build --release -p rf-app --bin rustyfiles --bin directlook`),
+el instalador lo lleva dentro. La variable `CORNISA_FILES_TARGET` indica otra carpeta `target\release`.
+
+## Cornisa Files
+
+El explorador de archivos de Cornisa. Es una copia modificada de [RustyFiles](https://github.com/gelenmedya/rustyfiles)
+(licencia MIT, de Özer Güzel) que vive en su propio repositorio, `cornisa-files`. Cambios:
+
+- El tema *Cornisa* viene dentro y es el de serie: cristal casi negro, texto blanco y fondo acrílico.
+- Sin las páginas del Dock ni del escritorio de RustyFiles: de eso ya se encarga Cornisa.
+- Cuatro órdenes para el instalador de Cornisa: `--cornisa-default`, `--cornisa-explorer`, `--cornisa-is-default` y
+  `--cornisa-uninstall`.
+
+Al instalar se elige si abre las carpetas, Win + E, *Este equipo* y la Papelera en lugar del Explorador. Al desinstalar
+Cornisa, las carpetas vuelven al Explorador.
+
 ## Uso
 
 - **Botón Inicio o tecla Windows:** menú con tus apps fijadas, lo reciente y todas las apps. Escribe para buscar
@@ -173,7 +189,8 @@ y la barra tardaba más de medio minuto. Al apagar el interruptor o desinstalar,
 **Sin instalar:** `cornisa.exe` y `cornisa-guardian.exe` juntos en cualquier carpeta también funcionan. Para quitarlos,
 apaga *Iniciar con Windows*, sal de Cornisa y borra los dos y `%APPDATA%\Cornisa`.
 
-No modifica archivos del sistema ni escribe directamente en el registro. Hay dos excepciones indirectas. Si inicia con
+No modifica archivos del sistema ni escribe directamente en el registro. Hay tres excepciones indirectas. Si Cornisa Files
+abre las carpetas, él mismo lo apunta en `HKEY_CURRENT_USER\Software\Classes`, y lo borra al desinstalar. Si inicia con
 Windows, Windows guarda la tarea en su carpeta de tareas y en el registro. Y con *Ocultar Cornisa automáticamente* activa el ajuste de Windows «Ocultar automáticamente la barra de tareas», que el Explorador guarda en
 el registro. El valor original se anota antes en `%APPDATA%\Cornisa\taskbar-original.txt` y se restaura al salir.
 
@@ -185,7 +202,7 @@ el registro. El valor original se anota antes en `%APPDATA%\Cornisa\taskbar-orig
 | `crates/shell` | Ventanas, aplicaciones, iconos, miniaturas, bandeja, sonido, red, reserva de espacio y fondo |
 | `crates/bar` | Ventana, animaciones y dibujo (`cornisa.exe`) |
 | `crates/guardian` | Oculta la taskbar y garantiza que vuelva (`cornisa-guardian.exe`) |
-| `crates/setup` | Instalador y desinstalador |
+| `crates/setup` | Instalador y desinstalador, que también llevan Cornisa Files |
 | `assets`, `tools` | Icono, el guion que lo dibuja y el que crea el instalador |
 
 ## Licencia

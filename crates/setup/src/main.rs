@@ -8,7 +8,7 @@
 mod dialog;
 
 use cornisa_config::Config;
-use cornisa_shell::windows_list::process_id;
+use cornisa_shell::windows_list::{exe_path, process_id};
 use cornisa_shell::{autostart, guard};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,10 @@ use std::time::{Duration, Instant};
 use windows::core::GUID;
 use windows::Win32::Foundation::{CloseHandle, LPARAM, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_SYNCHRONIZE};
+use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
+use windows::Win32::System::Threading::{
+    OpenProcess, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+};
 use windows::Win32::UI::Shell::{FOLDERID_Programs, FOLDERID_UserProgramFiles};
 use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
 
@@ -29,6 +32,13 @@ const REMOVER: &str = "desinstalar.exe";
 const PAYLOAD: [(&str, &[u8]); 2] = [
     (BAR, include_bytes!(concat!(env!("OUT_DIR"), "/cornisa.exe"))),
     (GUARDIAN, include_bytes!(concat!(env!("OUT_DIR"), "/cornisa-guardian.exe"))),
+];
+/// Cornisa Files, the file manager made from RustyFiles, in a folder of its own beside the bar.
+const FILES_DIR: &str = "Files";
+const FILES_EXE: &str = "rustyfiles.exe";
+const FILES: [(&str, &[u8]); 2] = [
+    (FILES_EXE, include_bytes!(concat!(env!("OUT_DIR"), "/rustyfiles.exe"))),
+    ("directlook.exe", include_bytes!(concat!(env!("OUT_DIR"), "/directlook.exe"))),
 ];
 /// Everything Cornisa may write in its data folder. Nothing else there is touched.
 const DATA: [&str; 6] =
@@ -54,6 +64,14 @@ impl Places {
 
     fn links(&self) -> [PathBuf; 2] {
         ["Cornisa.lnk", "Desinstalar Cornisa.lnk"].map(|n| self.menu.join(n))
+    }
+
+    fn files(&self) -> PathBuf {
+        self.app.join(FILES_DIR)
+    }
+
+    fn files_link(&self) -> PathBuf {
+        self.menu.join("Cornisa Files.lnk")
     }
 }
 
@@ -83,6 +101,10 @@ fn install(p: &Places, me: &Path, quiet: bool) -> Outcome {
     }
     let update = p.app.join(BAR).exists();
     let mut start = autostart::exists() || !update;
+    let carries_files = FILES.iter().all(|(_, bytes)| !bytes.is_empty());
+    let had_files = p.files().join(FILES_EXE).exists();
+    // A first install takes the folders; an update leaves them where the user put them.
+    let mut files_open_folders = !had_files || files_say(p, "--cornisa-is-default");
     if !quiet {
         let version = env!("CARGO_PKG_VERSION");
         let (title, button) = if update {
@@ -90,18 +112,37 @@ fn install(p: &Places, me: &Path, quiet: bool) -> Outcome {
         } else {
             (format!("Instalar Cornisa {version}"), "Instalar")
         };
-        let text = format!(
+        let mut text = format!(
             "Se instala solo para ti, en {}. No pide permisos de administrador.\n\n\
              Si Cornisa está abierta, se cerrará y volverá a abrirse. Tus ajustes se conservan.",
             p.app.display()
         );
-        match dialog::ask(&title, &text, button, "Iniciar Cornisa con Windows", start) {
-            Some(checked) => start = checked,
+        if carries_files {
+            text += "\n\nTrae Cornisa Files, un explorador de archivos con el aspecto de Cornisa hecho a partir de RustyFiles.";
+        }
+        let choice = carries_files.then_some(dialog::Choice {
+            yes: "Abrir las carpetas con Cornisa Files",
+            no: "Seguir con el Explorador de Windows",
+            picked: files_open_folders,
+        });
+        match dialog::ask(&title, &text, button, "Iniciar Cornisa con Windows", start, choice) {
+            Some(a) => (start, files_open_folders) = (a.ticked, a.yes),
             None => return Ok(()),
         }
     }
     close_cornisa()?;
     put(p, me)?;
+    if carries_files {
+        close_files(p);
+        put_files(p)?;
+        if files_open_folders {
+            if !files_say(p, "--cornisa-default") {
+                return Err("Cornisa Files está instalado, pero no se ha podido hacer explorador predeterminado.".into());
+            }
+        } else if had_files {
+            files_say(p, "--cornisa-explorer");
+        }
+    }
     let task = autostart::set(start.then_some(p.app.join(BAR).as_path()));
     // It opens even when the task fails: the old one has been closed.
     let run = Command::new(p.app.join(BAR)).current_dir(&p.app).spawn();
@@ -127,6 +168,51 @@ fn put(p: &Places, me: &Path) -> Outcome {
         .map_err(|e| format!("No se pueden crear los accesos directos: {e}"))
 }
 
+/// Cornisa Files' programs and its shortcut in the Start menu.
+fn put_files(p: &Places) -> Outcome {
+    let failed = |e: std::io::Error| format!("No se puede escribir en {}: {e}", p.files().display());
+    std::fs::create_dir_all(p.files()).map_err(failed)?;
+    for (name, bytes) in FILES {
+        replace(&p.files().join(name), bytes).map_err(failed)?;
+    }
+    autostart::shortcut(&p.files_link(), &p.files().join(FILES_EXE), "Explorador de archivos de Cornisa")
+        .map_err(|e| format!("No se puede crear el acceso directo de Cornisa Files: {e}"))
+}
+
+/// Runs Cornisa Files with one of its installer switches; true when it ends well.
+fn files_say(p: &Places, what: &str) -> bool {
+    let exe = p.files().join(FILES_EXE);
+    exe.exists()
+        && Command::new(&exe)
+            .arg(what)
+            .current_dir(std::env::temp_dir())
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
+/// Ends Cornisa Files' programs that run from its folder: their files cannot be replaced or deleted while they run.
+fn close_files(p: &Places) {
+    let folder = p.files().to_string_lossy().to_lowercase();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            let ours = exe_path(e.th32ProcessID).is_some_and(|x| x.to_lowercase().starts_with(&folder));
+            if ours {
+                if let Ok(h) = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, e.th32ProcessID) {
+                    let _ = TerminateProcess(h, 0);
+                    let _ = WaitForSingleObject(h, 4000);
+                    let _ = CloseHandle(h);
+                }
+            }
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+}
+
 /// Beside the old one and then swapped, so it is never half written. A program that has just ended,
 /// or an antivirus, can hold the old one for a moment.
 fn replace(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -149,8 +235,8 @@ fn uninstall(p: &Places, me: &Path, quiet: bool) -> Outcome {
     let mut data = true;
     if !quiet {
         let text = "Se cerrará y volverá la barra de Windows.";
-        match dialog::ask("Quitar Cornisa de este PC", text, "Desinstalar", "Borrar también mis ajustes y apps fijadas", data) {
-            Some(checked) => data = checked,
+        match dialog::ask("Quitar Cornisa de este PC", text, "Desinstalar", "Borrar también mis ajustes y apps fijadas", data, None) {
+            Some(a) => data = a.ticked,
             None => return Ok(()),
         }
     }
@@ -178,6 +264,16 @@ fn uninstall(p: &Places, me: &Path, quiet: bool) -> Outcome {
 /// Everything except the uninstaller itself. Only what Cornisa made: the folders go if they end empty.
 fn take_away(p: &Places, data: bool) -> Outcome {
     autostart::set(None).map_err(|e| format!("No se puede quitar del inicio de Windows: {e}"))?;
+    // Cornisa Files first gives folders back to Explorer, while it is still there to do it.
+    if p.files().join(FILES_EXE).exists() {
+        close_files(p);
+        files_say(p, "--cornisa-uninstall");
+        close_files(p);
+        for f in FILES.map(|(n, _)| p.files().join(n)).iter().chain([&p.files_link()]).filter(|f| f.exists()) {
+            patiently(|| std::fs::remove_file(f)).map_err(|e| format!("No se puede borrar {}: {e}", f.display()))?;
+        }
+        let _ = std::fs::remove_dir(p.files());
+    }
     let mut files: Vec<PathBuf> = p.links().into();
     files.extend([BAR, GUARDIAN].map(|n| p.app.join(n)));
     if data {
