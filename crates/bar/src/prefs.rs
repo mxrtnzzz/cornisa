@@ -21,7 +21,7 @@ const INNER: f32 = W - SIDE - PAD;
 const ROW: f32 = 44.0;
 const STEP: f32 = ROW + 5.0;
 /// The longest section has eight rows.
-const H: f32 = HEADER + STEP * 8.0 + PAD - 5.0;
+const H: f32 = HEADER + STEP * 9.0 + PAD - 5.0;
 const OPTION: f32 = 84.0;
 const TRACK: f32 = 170.0;
 const PANEL: Rect = Rect { x: SHADOW, y: SHADOW, w: W, h: H };
@@ -69,6 +69,7 @@ enum Switch {
     Clipboard,
     Switcher,
     Volume,
+    Numbers,
     EveryScreen,
     OwnWindows,
 }
@@ -88,6 +89,7 @@ impl Switch {
             Switch::Clipboard => c.menus.clipboard,
             Switch::Switcher => c.menus.switcher,
             Switch::Volume => c.menus.volume,
+            Switch::Numbers => c.menus.numbers,
             Switch::EveryScreen => c.bars == Bars::All,
             Switch::OwnWindows => c.windows == Windows::Own,
         }
@@ -109,6 +111,7 @@ impl Switch {
             Switch::Clipboard => c.menus.clipboard = on,
             Switch::Switcher => c.menus.switcher = on,
             Switch::Volume => c.menus.volume = on,
+            Switch::Numbers => c.menus.numbers = on,
             Switch::EveryScreen => c.bars = if on { Bars::All } else { Bars::Primary },
             Switch::OwnWindows => c.windows = if on { Windows::Own } else { Windows::All },
         }
@@ -283,6 +286,7 @@ fn rows(s: Section, c: &Config) -> Vec<Row> {
             Row::Switch("Portapapeles (Win + V)", Switch::Clipboard),
             Row::Switch("Cambiar de ventana (Alt + Tab)", Switch::Switcher),
             Row::Switch("Teclas de volumen", Switch::Volume),
+            Row::Switch("Apps de la barra (Win + 1, 2, 3…)", Switch::Numbers),
             Row::Note("Los que apagues vuelven a ser los de Windows."),
         ],
         Section::Screens => vec![

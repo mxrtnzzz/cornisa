@@ -44,6 +44,8 @@ powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
 - **Win + N o clic en el reloj:** notificaciones por aplicación, con el calendario debajo.
 - **Win + A:** red, volumen y salida de sonido.
 - **Win + X o clic derecho en el botón Inicio:** terminal, administrador de tareas, dispositivos, discos, ejecutar…
+- **Win + 1, 2, 3… 0:** la app que está en ese lugar de la barra. La abre, trae su ventana o la minimiza; si tiene varias, cada
+  pulsación pasa a la siguiente. Con Mayús, abre otra ventana.
 - **Win + V:** lo que has copiado; Intro o un clic lo pega donde estabas. Usa el historial de Windows, que tiene que
   estar activado en sus ajustes.
 - **Teclas de volumen:** muestran el nivel en la barra en vez del aviso de Windows.
@@ -105,7 +107,7 @@ sale la versión.
   "start_button": true,
   "search_button": true,
   "win_key": true,
-  "menus": { "quick": true, "notices": true, "tools": true, "clipboard": true, "switcher": true, "volume": true },
+  "menus": { "quick": true, "notices": true, "tools": true, "clipboard": true, "switcher": true, "volume": true, "numbers": true },
   "glass": { "style": "liquid", "tint": "#7c7c80", "fill": 0.36, "shine": 0.85, "refraction": 70, "blur": 4 }
 }
 ```

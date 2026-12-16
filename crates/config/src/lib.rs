@@ -140,11 +140,13 @@ pub struct Menus {
     pub switcher: bool,
     /// The panel of the volume keys.
     pub volume: bool,
+    /// Win+1 to Win+0: the applications in the bar's order.
+    pub numbers: bool,
 }
 
 impl Default for Menus {
     fn default() -> Self {
-        Self { quick: true, notices: true, tools: true, clipboard: true, switcher: true, volume: true }
+        Self { quick: true, notices: true, tools: true, clipboard: true, switcher: true, volume: true, numbers: true }
     }
 }
 

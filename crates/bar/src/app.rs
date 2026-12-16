@@ -200,6 +200,8 @@ pub enum Event {
     Prefs,
     /// A shortcut of one of Windows' menus, or a click that does the same.
     Chord(Chord),
+    /// Win and a digit: place on the bar from 0, and whether to open another window.
+    Number(usize, bool),
     /// A window of ours has something new to show.
     StartData,
     Char(u16),
@@ -597,6 +599,7 @@ impl Hub {
             (Chord::Clipboard, c.menus.clipboard),
             (Chord::Next, c.menus.switcher),
             (Chord::Louder, c.menus.volume && bar && sound),
+            (Chord::App, c.menus.numbers),
         ];
         all.iter().filter(|(_, on)| *on).map(|(c, _)| c.bit()).sum()
     }
@@ -779,6 +782,11 @@ impl Hub {
                     self.chord(to, c);
                     continue;
                 }
+                if let Event::Number(place, new) = e {
+                    let at = self.bar_for(to);
+                    self.bars[at].number(place, new);
+                    continue;
+                }
                 if let Event::Prefs = e {
                     self.prefs(to);
                     continue;
@@ -871,8 +879,10 @@ unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_KEYDOWN => push(me, Event::Key(wp.0 as u16)),
         WM_CHAR => push(me, Event::Char(wp.0 as u16)),
         WM_CHORD => {
-            if let Some(c) = Chord::from_number(wp.0) {
-                push(0, Event::Chord(c));
+            match Chord::from_number(wp.0) {
+                Some(Chord::App) => push(0, Event::Number(lp.0 as usize % win_key::NEW, lp.0 as usize >= win_key::NEW)),
+                Some(c) => push(0, Event::Chord(c)),
+                None => {}
             }
         }
         // Alt alone would put the window into a menu mode nobody sees.
@@ -2512,6 +2522,31 @@ impl App {
         }
     }
 
+    /// Win and a digit, as Windows does: open the application, bring its window or minimize it; with
+    /// several windows, go through them in turn. `new` (with Shift) always opens another one.
+    fn number(&mut self, place: usize, new: bool) {
+        let Some(item) = self.items.get(place) else { return };
+        if self.slides() {
+            // Show which icon the key was for.
+            self.shown.target = 1.0;
+            unsafe { SetTimer(Some(self.hwnd), TIMER_CONCEAL, CALL_SHOWN, None) };
+        }
+        let windows = item.windows.clone();
+        if new || windows.is_empty() {
+            return self.launch(place);
+        }
+        let last = || RECENT.with_borrow(|r| windows.iter().min_by_key(|h| r.iter().position(|w| w == *h).unwrap_or(usize::MAX)).copied());
+        let window = match windows.iter().position(|h| *h == self.active) {
+            Some(i) if windows.len() > 1 => windows[(i + 1) % windows.len()],
+            Some(i) => windows[i],
+            None => last().unwrap_or(windows[0]),
+        };
+        wl::activate_or_minimize(window, window == self.active);
+        self.items[place].scale.value = 0.8;
+        self.close_popup();
+        self.dirty = true;
+    }
+
     fn click_item(&mut self, i: usize) {
         self.quiet = true;
         // Straight to the window that asks, even among several.
@@ -2815,7 +2850,7 @@ impl App {
                     _ => self.reading = None,
                 }
             }
-            Event::Start(_) | Event::Prefs | Event::Chord(_) | Event::Char(_) => {}
+            Event::Start(_) | Event::Prefs | Event::Chord(_) | Event::Number(..) | Event::Char(_) => {}
             Event::PlayerTick => {
                 self.run_player();
                 self.dirty = true;

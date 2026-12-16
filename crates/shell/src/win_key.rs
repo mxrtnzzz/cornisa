@@ -1,5 +1,5 @@
 //! The shortcuts of Windows' own menus, for Cornisa's: the Windows key alone, Win+A, Win+N, Win+V,
-//! Win+X, Alt+Tab and the volume keys. Everything else stays Windows'.
+//! Win+X, Win+1 to Win+0, Alt+Tab and the volume keys. Everything else stays Windows'.
 //!
 //! Windows has no setting for this, so a keyboard hook is needed. It only looks for those
 //! combinations; no key is stored or sent anywhere. If this process ever hangs, Windows skips the
@@ -41,12 +41,15 @@ pub enum Chord {
     Louder,
     Quieter,
     Mute,
+    /// Win and a digit: the application at that place on the bar, which goes with it.
+    App,
 }
 
 impl Chord {
-    const ALL: [Chord; 15] = [
+    const ALL: [Chord; 16] = [
         Chord::Start, Chord::Quick, Chord::Notices, Chord::Tools, Chord::Clipboard, Chord::Next, Chord::Back, Chord::Up,
         Chord::Down, Chord::Commit, Chord::Cancel, Chord::Close, Chord::Louder, Chord::Quieter, Chord::Mute,
+        Chord::App,
     ];
 
     pub fn from_number(n: usize) -> Option<Self> {
@@ -66,6 +69,10 @@ static ALONE: AtomicBool = AtomicBool::new(false);
 static SIGNAL: AtomicU32 = AtomicU32::new(0);
 /// What the next signal is for.
 static WANTED: AtomicU32 = AtomicU32::new(0);
+/// Place on the bar of the last Win and digit, from 0, and `NEW` when Shift was down too.
+static NUMBER: AtomicU32 = AtomicU32::new(0);
+/// Added to a place: open another window instead.
+pub const NEW: usize = 1 << 8;
 /// A key we kept from Windows: its release is kept too.
 static HELD: AtomicU32 = AtomicU32::new(0);
 /// The Alt+Tab window is open.
@@ -126,9 +133,11 @@ fn input(key: VIRTUAL_KEY, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
+/// The listener gets the place of a `Chord::App` with it.
 fn tell(chord: u32) {
     let (w, m) = (LISTENER.0.load(Relaxed), LISTENER.1.load(Relaxed));
-    unsafe { _ = PostMessageW(Some(hwnd(w)), m, WPARAM(chord as usize), LPARAM(0)) };
+    let number = LPARAM(NUMBER.load(Relaxed) as isize);
+    unsafe { _ = PostMessageW(Some(hwnd(w)), m, WPARAM(chord as usize), number) };
 }
 
 /// Through this thread's queue, so it cannot overtake a shortcut that is on its way.
@@ -251,6 +260,14 @@ fn pressed(key: VIRTUAL_KEY) -> bool {
             }
             return true;
         }
+    }
+    // Win+1 is the first application on the bar, and Win+0 the tenth.
+    let digit = (VK_0.0..=VK_9.0).contains(&key.0).then(|| (key.0 + 9 - VK_0.0) as usize % 10);
+    if let Some(place) = digit.filter(|_| win && !control && !alt && on(Chord::App)) {
+        if !held {
+            NUMBER.store((place + if shift { NEW } else { 0 }) as u32, Relaxed);
+        }
+        return held || signal(Chord::App);
     }
     if win && !control && !shift && !alt {
         let c = match key {
