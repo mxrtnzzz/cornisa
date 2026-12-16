@@ -44,7 +44,7 @@ pub fn run() -> Result<()> {
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         RELOAD.set(RegisterWindowMessageW(guard::RELOAD));
 
-        let mut hub = Hub { compositor: Compositor::new()?, bars: Vec::new(), start: None, panes: Vec::new(), desk: None };
+        let mut hub = Hub { compositor: Compositor::new()?, bars: Vec::new(), start: None, panes: Vec::new(), desk: None, wall: cornisa_shell::wallpaper::fingerprint() };
         let mut cfg = Config::load();
         for p in &mut cfg.pinned {
             if let Some(t) = apps::instead_of(&p.target) {
@@ -118,6 +118,8 @@ pub(super) struct Hub {
     panes: Vec<Box<dyn Pane>>,
     /// The widgets on the desktop.
     desk: Option<Desk>,
+    /// The wallpaper as last seen, to notice a change that Windows did not announce.
+    wall: u64,
 }
 
 impl Hub {
@@ -383,6 +385,23 @@ impl Hub {
                 }
                 if let Event::Config(..) = e {
                     self.panes.iter_mut().for_each(|p| p.handle(e.clone()));
+                }
+                // Not every program that changes the wallpaper says so: the clock and the meters look too.
+                if matches!(e, Event::Clock | Event::Stats) {
+                    let now = cornisa_shell::wallpaper::fingerprint();
+                    if now != self.wall {
+                        self.wall = now;
+                        push(0, Event::WallpaperSoon);
+                    }
+                }
+                // A new wallpaper is for everyone: the bars and the widgets alike.
+                if matches!(e, Event::WallpaperSoon) {
+                    if let Some(d) = self.desk.as_mut().filter(|d| !d.owns(to)) {
+                        d.handle(to, Event::WallpaperSoon);
+                    }
+                    if to != 0 {
+                        self.wall = cornisa_shell::wallpaper::fingerprint();
+                    }
                 }
                 if let Some(d) = &mut self.desk {
                     match &e {

@@ -56,6 +56,31 @@ pub fn behind(area: RECT, monitor: RECT) -> Option<Pixels> {
     }
 }
 
+
+/// What the wallpaper is now: its file on every screen, with the file's size and time, and how it is placed. Changes
+/// when the picture does, even when nobody announces it (some programs change the wallpaper without telling anyone).
+pub fn fingerprint() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    unsafe {
+        let Ok(dw) = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL) else { return 0 };
+        dw.GetPosition().map(|p| p.0).unwrap_or(-1).hash(&mut h);
+        dw.GetBackgroundColor().map(|c| c.0).unwrap_or(0).hash(&mut h);
+        for i in 0..dw.GetMonitorDevicePathCount().unwrap_or(0) {
+            let Ok(id) = dw.GetMonitorDevicePathAt(i) else { continue };
+            if let Ok(p) = dw.GetWallpaper(PCWSTR(id.0)) {
+                let path = p.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(p.0 as *const _));
+                if let Ok(m) = std::fs::metadata(&path) {
+                    (m.len(), m.modified().ok()).hash(&mut h);
+                }
+                path.hash(&mut h);
+            }
+            CoTaskMemFree(Some(id.0 as *const _));
+        }
+    }
+    h.finish()
+}
 fn virtual_screen() -> RECT {
     unsafe {
         let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
@@ -177,5 +202,23 @@ mod tests {
         let r = placement((800, 600), m, DWPOS_CENTER);
         assert_eq!((r.right - r.left, r.bottom - r.top), (800, 600));
         assert_eq!(r.left, 2560 + 560);
+    }
+}
+
+#[cfg(test)]
+mod here {
+    use super::*;
+
+    #[test]
+    #[ignore = "reads this computer's wallpaper"]
+    fn the_wallpaper_here_is_read() {
+        unsafe { _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        let m = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        let t = std::time::Instant::now();
+        let p = behind(RECT { left: 40, top: 40, right: 400, bottom: 200 }, m);
+        let p = p.expect("no wallpaper read");
+        let n = (p.width * p.height) as u64;
+        let sum = p.data.chunks(4).fold([0u64; 4], |mut s, c| { for i in 0..4 { s[i] += c[i] as u64 } s });
+        println!("{}x{} average bgra {:?} in {:?}", p.width, p.height, sum.map(|v| v / n), t.elapsed());
     }
 }

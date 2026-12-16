@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows::core::{Interface, Result};
 use windows::Foundation::{TimeSpan, TypedEventHandler};
+use windows::Media::MediaPlaybackAutoRepeatMode;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -29,6 +30,10 @@ pub struct Media {
     pub can_previous: bool,
     pub can_next: bool,
     pub can_seek: bool,
+    pub album: String,
+    /// `None` when the player does not let others change it.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<Repeat>,
     pub length: Duration,
     /// Position when it was read, and when that was.
     position: Duration,
@@ -41,7 +46,14 @@ pub struct Media {
 impl Media {
     /// For those who already have the picture on the graphics card.
     pub fn without_art(&self) -> Self {
-        Media { art: None, title: self.title.clone(), artist: self.artist.clone(), source: self.source.clone(), ..*self }
+        Media {
+            art: None,
+            title: self.title.clone(),
+            artist: self.artist.clone(),
+            album: self.album.clone(),
+            source: self.source.clone(),
+            ..*self
+        }
     }
 
     /// Show a position just asked for, until the player confirms it.
@@ -69,12 +81,34 @@ enum Work {
     Song,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Repeat {
+    Off,
+    /// The whole list, again and again.
+    List,
+    /// This song, again and again.
+    Track,
+}
+
+impl Repeat {
+    /// What a click on the button changes it to, as in the players themselves.
+    pub fn next(self) -> Repeat {
+        match self {
+            Repeat::Off => Repeat::List,
+            Repeat::List => Repeat::Track,
+            Repeat::Track => Repeat::Off,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum Command {
     Toggle,
     Previous,
     Next,
     Seek(Duration),
+    Shuffle(bool),
+    Repeat(Repeat),
 }
 
 /// `None` when nothing is loaded in any player.
@@ -192,7 +226,23 @@ fn read(art: &mut (String, u32)) {
             return None;
         }
         let artist = p.Artist().unwrap_or_default().to_string();
-        let controls = s.GetPlaybackInfo().and_then(|i| i.Controls()).ok();
+        let album = p.AlbumTitle().unwrap_or_default().to_string();
+        let info = s.GetPlaybackInfo().ok();
+        let controls = info.as_ref().and_then(|i| i.Controls().ok());
+        let enabled = |f: fn(&_) -> Result<bool>| controls.as_ref().is_some_and(|c| f(c).unwrap_or(false));
+        let shuffle = info
+            .as_ref()
+            .filter(|_| enabled(|c: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackControls| c.IsShuffleEnabled()))
+            .and_then(|i| i.IsShuffleActive().ok()?.Value().ok());
+        let repeat = info
+            .as_ref()
+            .filter(|_| enabled(|c| c.IsRepeatEnabled()))
+            .and_then(|i| i.AutoRepeatMode().ok()?.Value().ok())
+            .map(|m| match m {
+                MediaPlaybackAutoRepeatMode::Track => Repeat::Track,
+                MediaPlaybackAutoRepeatMode::List => Repeat::List,
+                _ => Repeat::Off,
+            });
         let can = |f: fn(&_) -> Result<bool>| controls.as_ref().is_some_and(|c| f(c).unwrap_or(false));
         let mut m = Media {
             source: s.SourceAppUserModelId().unwrap_or_default().to_string(),
@@ -201,6 +251,9 @@ fn read(art: &mut (String, u32)) {
             can_next: can(|c| c.IsNextEnabled()),
             can_seek: can(|c| c.IsPlaybackPositionEnabled()),
             title,
+            album,
+            shuffle,
+            repeat,
             artist,
             ..Media::default()
         };
@@ -261,7 +314,7 @@ pub(crate) fn picture(stream: &IRandomAccessStream, side: u32) -> Result<Pixels>
 
 /// Album cover, cropped to a square.
 fn cover(reference: &IRandomAccessStreamReference) -> Result<Pixels> {
-    const SIDE: u32 = 200;
+    const SIDE: u32 = 420;
     unsafe {
         let stream: IStream = CreateStreamOverRandomAccessStream(&reference.OpenReadAsync()?.join()?)?;
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -296,6 +349,12 @@ pub fn command(c: Command) {
             Command::Previous => s.TrySkipPreviousAsync(),
             Command::Next => s.TrySkipNextAsync(),
             Command::Seek(to) => s.TryChangePlaybackPositionAsync(to.as_nanos() as i64 / 100),
+            Command::Shuffle(on) => s.TryChangeShuffleActiveAsync(on),
+            Command::Repeat(r) => s.TryChangeAutoRepeatModeAsync(match r {
+                Repeat::Off => MediaPlaybackAutoRepeatMode::None,
+                Repeat::List => MediaPlaybackAutoRepeatMode::List,
+                Repeat::Track => MediaPlaybackAutoRepeatMode::Track,
+            }),
         };
         if let Err(e) = done.and_then(|a| a.join()) {
             cornisa_config::note!("cornisa: the player did not answer: {e}");

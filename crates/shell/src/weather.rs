@@ -269,6 +269,21 @@ pub fn emoji(code: u32, day: bool) -> &'static str {
     }
 }
 
+/// A plain symbol for the weather, of one colour, as the symbols of Apple's widgets: drawn with Segoe UI Symbol.
+pub fn symbol(code: u32, day: bool) -> &'static str {
+    match code {
+        0 | 1 if day => "\u{2600}",
+        0 | 1 => "\u{263e}",
+        2 if day => "\u{26c5}",
+        2 | 3 => "\u{2601}",
+        45 | 48 => "\u{2261}",
+        51..=67 | 80..=82 => "\u{26c6}",
+        71..=77 | 85 | 86 => "\u{2744}",
+        95..=99 => "\u{26c8}",
+        _ => "\u{2601}",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

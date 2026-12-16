@@ -188,6 +188,15 @@ pub enum Font {
     Emoji,
     /// Big figures at the right: a percentage.
     Figure,
+    /// A figure in the middle of a gauge.
+    Gauge,
+    /// A song's name, centred and strong.
+    Headline,
+    /// The symbols of the music's buttons, solid, and the bigger one in the middle.
+    Control,
+    BigControl,
+    /// A plain symbol of the sky.
+    Sky,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -199,6 +208,8 @@ pub enum Ink {
     Colour(f32, f32, f32),
     /// Black, this strong.
     Shade(f32),
+    /// White, this strong, whatever the glass: for what lies on a picture.
+    Bright(f32),
 }
 
 /// What the simpler windows are made of, in drawing order.
@@ -206,6 +217,13 @@ pub enum Piece {
     /// A filled shape and its corner radius.
     Fill(Rect, f32, Ink),
     Edge(Rect, f32, Ink),
+    /// Part of a circle's line, from the top and clockwise, in its square: how much of it (0 to 1), how thick.
+    Ring(Rect, f32, f32, Ink),
+    /// A darkening that grows downwards, from this strong at the top to this strong at the bottom, with rounded corners.
+    Fade(Rect, f32, f32, f32),
+    /// Liquid Glass over a picture: the picture blurred (laid as over `whole`) shows through `shape`, lightened, with a
+    /// bright rim at the top and a soft shadow under it.
+    Lens(ID2D1Bitmap1, Rect, Rect, f32),
     Text(String, Font, Rect, Ink),
     /// Fills its place, with rounded corners.
     Picture(ID2D1Bitmap1, Rect, f32),
@@ -296,6 +314,11 @@ pub struct Renderer {
     header_font: IDWriteTextFormat,
     emoji_font: IDWriteTextFormat,
     figure_font: IDWriteTextFormat,
+    gauge_font: IDWriteTextFormat,
+    headline_font: IDWriteTextFormat,
+    control_font: IDWriteTextFormat,
+    big_control_font: IDWriteTextFormat,
+    sky_font: IDWriteTextFormat,
     search_font: IDWriteTextFormat,
     tile_font: IDWriteTextFormat,
     song_font: IDWriteTextFormat,
@@ -316,6 +339,8 @@ pub struct Renderer {
     strip_top: f32,
     /// Another program draws the wallpaper: show it through as it is.
     live: bool,
+    /// How light the wallpaper behind is on average, 0 to 1, when it is known.
+    behind: Option<f32>,
     baked: Option<Baked>,
 }
 
@@ -329,8 +354,60 @@ struct Baked {
     shadow: ID2D1Bitmap1,
 }
 
+thread_local! {
+    /// What is drawn now sits on light glass: "white" ink is dark, so it can be read.
+    static DARK_INK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Draws with dark ink while it lives, when `dark`.
+struct InkGuard;
+
+impl InkGuard {
+    fn new(dark: bool) -> Self {
+        DARK_INK.set(dark);
+        InkGuard
+    }
+}
+
+impl Drop for InkGuard {
+    fn drop(&mut self) {
+        DARK_INK.set(false);
+    }
+}
+
+/// The ink of words and symbols: white, or nearly black on light glass.
 fn white(a: f32) -> D2D1_COLOR_F {
-    D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a }
+    if DARK_INK.get() {
+        D2D1_COLOR_F { r: 0.06, g: 0.06, b: 0.08, a: (a * 1.1).min(1.0) }
+    } else {
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a }
+    }
+}
+
+/// Text on what is drawn "white": dark, or white when the ink is dark and that white is dark too.
+fn on_white(a: f32) -> D2D1_COLOR_F {
+    if DARK_INK.get() {
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a }
+    } else {
+        D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a }
+    }
+}
+
+/// The bar's glass came out light: the menus are made light too, so they all match.
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn light() -> bool {
+    LIGHT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Average lightness of a picture, 0 to 1, from a sample of its pixels.
+fn lightness(p: &Pixels) -> f32 {
+    let (mut sum, mut n) = (0.0, 0.0);
+    for c in p.data.as_chunks::<4>().0.iter().step_by(7) {
+        sum += 0.0722 * c[0] as f32 + 0.7152 * c[1] as f32 + 0.2126 * c[2] as f32;
+        n += 1.0;
+    }
+    if n > 0.0 { sum / n / 255.0 } else { 0.0 }
 }
 
 /// Something asks for the user.
@@ -437,13 +514,18 @@ impl Renderer {
                 title_font: font(14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 small_font: font(11.5, normal, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 caption_font: font(11.5, normal, centred)?,
-                header_font: font(11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                header_font: font(13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 emoji_font: format(w!("Segoe UI Emoji"), 44.0, normal, centred)?,
                 figure_font: font(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
+                gauge_font: format(w!("Segoe UI Variable Display"), 18.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, centred)?,
+                headline_font: format(w!("Segoe UI Variable Display"), 17.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, centred)?,
+                control_font: format(w!("Segoe UI Symbol"), 19.0, normal, centred)?,
+                big_control_font: format(w!("Segoe UI Symbol"), 27.0, normal, centred)?,
+                sky_font: format(w!("Segoe UI Symbol"), 26.0, normal, centred)?,
                 song_font: font(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 label_font: font(10.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, centred)?,
-                clock_font: format(w!("Segoe UI Variable Display"), 64.0, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_TEXT_ALIGNMENT_LEADING)?,
-                large_font: format(w!("Segoe UI Variable Display"), 30.0, DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                clock_font: format(w!("Segoe UI Variable Display"), 60.0, DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                large_font: format(w!("Segoe UI Variable Display"), 44.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 ctx,
                 swap,
                 dwrite,
@@ -458,6 +540,7 @@ impl Renderer {
                 strip: None,
                 strip_top: 0.0,
                 live: false,
+                behind: None,
                 baked: None,
             })
         }
@@ -478,6 +561,7 @@ impl Renderer {
     pub fn set_wallpaper(&mut self, strip: Option<&Pixels>, top: i32, live: bool) {
         self.live = live;
         self.strip_top = top as f32;
+        self.behind = strip.map(lightness);
         self.strip = strip.and_then(|p| self.bitmap(p).ok());
         self.baked = None;
     }
@@ -698,12 +782,26 @@ impl Renderer {
             self.ctx.SetTarget(&target);
             self.ctx.BeginDraw();
             self.ctx.Clear(None);
-            let drawn = self.draw_glass(card, radius, lens, flat, None).and_then(|_| pieces.iter().try_for_each(|p| self.piece(p)));
+            let drawn = self.draw_glass(card, radius, lens, flat, None).and_then(|_| {
+                let _ink = InkGuard::new(self.light_glass());
+                pieces.iter().try_for_each(|p| self.piece(p))
+            });
             let ended = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
             drawn.and(ended)?;
             self.swap.Present(1, DXGI_PRESENT(0)).ok()
         }
+    }
+
+    /// Is the glass light enough that white would not be read on it? The wallpaper shows through as much as the tint
+    /// lets it; with a moving wallpaper behind, nothing is known of it and it is taken as dark.
+    fn light_glass(&self) -> bool {
+        let flat = self.glass.style == GlassStyle::Flat;
+        let a = if flat { 0.94 } else { (self.glass.fill + 0.2 * self.glass.softness()).min(1.0) };
+        let (r, g, b) = self.glass.rgb();
+        let tint = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        let behind = self.behind.unwrap_or(0.15);
+        behind * (1.0 - a) + tint * a > 0.62
     }
 
     /// Only what is given, on nothing: the grid the desktop widgets are placed on.
@@ -735,7 +833,10 @@ impl Renderer {
             self.ctx.SetTarget(&target);
             self.ctx.BeginDraw();
             self.ctx.Clear(None);
-            let drawn = self.panel_glass(panel, RADIUS, 0.74, 1.0).and_then(|_| pieces.iter().try_for_each(|p| self.piece(p)));
+            let drawn = self.panel_glass(panel, RADIUS, 0.74, 1.0).and_then(|_| {
+                let _ink = InkGuard::new(light());
+                pieces.iter().try_for_each(|p| self.piece(p))
+            });
             let ended = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
             drawn.and(ended)?;
@@ -746,10 +847,11 @@ impl Renderer {
     unsafe fn piece(&self, p: &Piece) -> Result<()> {
         let colour = |i: &Ink| match i {
             Ink::White(a) => white(*a),
-            Ink::Dark => D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a: 1.0 },
+            Ink::Dark => on_white(1.0),
             Ink::Red => D2D1_COLOR_F { r: 0.91, g: 0.27, b: 0.27, a: 1.0 },
             Ink::Colour(r, g, b) => D2D1_COLOR_F { r: *r, g: *g, b: *b, a: 1.0 },
             Ink::Shade(a) => black(*a),
+            Ink::Bright(a) => D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: *a },
         };
         unsafe {
             let c = &self.ctx;
@@ -757,6 +859,33 @@ impl Renderer {
             match p {
                 Piece::Fill(at, r, ink) => c.FillRoundedRectangle(&at.rounded(*r), &brush(ink)?),
                 Piece::Edge(at, r, ink) => c.DrawRoundedRectangle(&at.inset(0.75).rounded(*r), &brush(ink)?, 1.5, None),
+                Piece::Ring(at, part, width, ink) => {
+                    let (cx, cy) = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+                    let r = (at.w.min(at.h) - width) / 2.0;
+                    let b = brush(ink)?;
+                    if *part >= 0.999 {
+                        let e = D2D1_ELLIPSE { point: Vector2 { X: cx, Y: cy }, radiusX: r, radiusY: r };
+                        c.DrawEllipse(&e, &b, *width, None);
+                    } else if *part > 0.0 {
+                        let Ok(f) = c.GetFactory() else { return Ok(()) };
+                        let path = f.CreatePathGeometry()?;
+                        let sink = path.Open()?;
+                        let turn = std::f32::consts::TAU * part;
+                        sink.BeginFigure(Vector2 { X: cx, Y: cy - r }, D2D1_FIGURE_BEGIN_HOLLOW);
+                        sink.AddArc(&D2D1_ARC_SEGMENT {
+                            point: Vector2 { X: cx + r * turn.sin(), Y: cy - r * turn.cos() },
+                            size: D2D_SIZE_F { width: r, height: r },
+                            rotationAngle: 0.0,
+                            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                            arcSize: if *part > 0.5 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                        });
+                        sink.EndFigure(D2D1_FIGURE_END_OPEN);
+                        sink.Close()?;
+                        let round = D2D1_STROKE_STYLE_PROPERTIES { startCap: D2D1_CAP_STYLE_ROUND, endCap: D2D1_CAP_STYLE_ROUND, ..Default::default() };
+                        let style = f.CreateStrokeStyle(&round, None)?;
+                        c.DrawGeometry(&path, &b, *width, &style);
+                    }
+                }
                 Piece::Text(t, font, at, ink) => {
                     let f = match font {
                         Font::Title => &self.title_font,
@@ -773,8 +902,60 @@ impl Renderer {
                         Font::Header => &self.header_font,
                         Font::Emoji => &self.emoji_font,
                         Font::Figure => &self.figure_font,
+                        Font::Gauge => &self.gauge_font,
+                        Font::Headline => &self.headline_font,
+                        Font::Control => &self.control_font,
+                        Font::BigControl => &self.big_control_font,
+                        Font::Sky => &self.sky_font,
                     };
-                    self.text(t, f, *at, &colour(ink))?;
+                    if matches!(font, Font::Clock) {
+                        // The big time is drawn wider than the face makes it, as on Apple's clocks.
+                        let mut was = Matrix3x2::default();
+                        c.GetTransform(&mut was);
+                        let k = 1.14;
+                        let wide = Matrix3x2 { M11: was.M11 * k, M31: was.M31 + at.x * (1.0 - k) * was.M11, ..was };
+                        c.SetTransform(&wide);
+                        let drawn = self.text(t, f, *at, &colour(ink));
+                        c.SetTransform(&was);
+                        drawn?;
+                    } else {
+                        self.text(t, f, *at, &colour(ink))?;
+                    }
+                }
+                Piece::Fade(at, r, top, bottom) => {
+                    let stops = [
+                        D2D1_GRADIENT_STOP { position: 0.0, color: black(*top) },
+                        D2D1_GRADIENT_STOP { position: 1.0, color: black(*bottom) },
+                    ];
+                    let target: &ID2D1RenderTarget = c;
+                    let g = target.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                    let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: Vector2 { X: at.x, Y: at.y },
+                        endPoint: Vector2 { X: at.x, Y: at.y + at.h },
+                    };
+                    c.FillRoundedRectangle(&at.rounded(*r), &c.CreateLinearGradientBrush(&p, None, &g)?);
+                }
+                Piece::Lens(b, whole, shape, r) => {
+                    let solid = |v: D2D1_COLOR_F| c.CreateSolidColorBrush(&v, None);
+                    // A soft shadow, in a few faint outlines.
+                    for i in 0..4 {
+                        let d = i as f32 * 2.0 + 1.0;
+                        let ring = Rect { y: shape.y + 2.0, ..*shape }.inset(-d);
+                        c.DrawRoundedRectangle(&ring.rounded(r + d), &solid(black(0.07 * (1.0 - i as f32 / 4.0)))?, 2.0, None);
+                    }
+                    // What is behind, blurred, in its place.
+                    let size = b.GetPixelSize();
+                    let (kx, ky) = (whole.w / size.width.max(1) as f32, whole.h / size.height.max(1) as f32);
+                    let p = D2D1_BITMAP_BRUSH_PROPERTIES1 { interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, ..Default::default() };
+                    let brush = c.CreateBitmapBrush(b, Some(&p), None)?;
+                    brush.SetTransform(&Matrix3x2 { M11: kx, M12: 0.0, M21: 0.0, M22: ky, M31: whole.x, M32: whole.y });
+                    let round = shape.rounded(*r);
+                    c.FillRoundedRectangle(&round, &brush);
+                    // Lighter than it, and brighter still at the top, as light gathers in the glass.
+                    c.FillRoundedRectangle(&round, &solid(D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.16 })?);
+                    c.FillRoundedRectangle(&round, &self.vertical(*shape, &[(0.0, 0.14), (0.5, 0.0), (1.0, 0.04)])?);
+                    let rim = [(0.0, 0.7), (0.35, 0.18), (0.75, 0.1), (1.0, 0.35)];
+                    c.DrawRoundedRectangle(&shape.inset(0.5).rounded(r - 0.5), &self.vertical(*shape, &rim)?, 1.0, None);
                 }
                 Piece::Picture(b, at, r) => self.picture(b, *at, *r, 1.0)?,
                 Piece::Icon(b, at) => {
@@ -800,7 +981,10 @@ impl Renderer {
             self.ctx.SetTarget(&target);
             self.ctx.BeginDraw();
             self.ctx.Clear(None);
-            let drawn = self.panel_glass(s.panel, RADIUS, 0.74, 1.0).and_then(|_| self.draw_start_contents(s));
+            let drawn = self.panel_glass(s.panel, RADIUS, 0.74, 1.0).and_then(|_| {
+                let _ink = InkGuard::new(light());
+                self.draw_start_contents(s)
+            });
             let ended = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
             drawn.and(ended)?;
@@ -854,7 +1038,7 @@ impl Renderer {
             let disc = Rect { x: u.x + 5.0, y: u.y + 5.0, w: 34.0, h: 34.0 };
             c.FillRoundedRectangle(&disc.rounded(17.0), &solid(0.9)?);
             let initials: String = s.user.split(' ').filter_map(|w| w.chars().next()).take(2).collect();
-            let dark = D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a: 1.0 };
+            let dark = on_white(1.0);
             self.text(&initials.to_uppercase(), &self.name_font, disc, &dark)?;
             self.text(s.user, &self.row_font, Rect { x: u.x + 50.0, w: u.w - 60.0, ..u }, &white(0.95))?;
             if s.power_lit {
@@ -941,8 +1125,16 @@ impl Renderer {
             self.ctx.SetTarget(&target);
             self.ctx.BeginDraw();
             self.ctx.Clear(None);
-            let drawn = self.draw_glass(s.bar, s.bar.h / 2.0, lens, flat, Some((s.light, s.light_strength))).and_then(|_| self.draw_content(s));
-            let drawn = drawn.and_then(|_| s.popup.as_ref().map_or(Ok(()), |p| self.draw_popup(p)));
+            let drawn = self.draw_glass(s.bar, s.bar.h / 2.0, lens, flat, Some((s.light, s.light_strength))).and_then(|_| {
+                let light = self.light_glass();
+                LIGHT.store(light, std::sync::atomic::Ordering::Relaxed);
+                let _ink = InkGuard::new(light);
+                self.draw_content(s)
+            });
+            let drawn = drawn.and_then(|_| {
+                let _ink = InkGuard::new(light());
+                s.popup.as_ref().map_or(Ok(()), |p| self.draw_popup(p))
+            });
             let ended = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
             drawn.and(ended)?;
@@ -962,7 +1154,8 @@ impl Renderer {
     }
 
     unsafe fn stops(&self, stops: &[(f32, f32)]) -> Result<ID2D1GradientStopCollection> {
-        let g: Vec<_> = stops.iter().map(|&(p, a)| D2D1_GRADIENT_STOP { position: p, color: white(a) }).collect();
+        // Light on the glass, whatever the ink.
+        let g: Vec<_> = stops.iter().map(|&(p, a)| D2D1_GRADIENT_STOP { position: p, color: D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a } }).collect();
         let target: &ID2D1RenderTarget = &self.ctx;
         unsafe { target.CreateGradientStopCollection(&g, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }
     }
@@ -1297,7 +1490,9 @@ impl Renderer {
             }
             let fill = if self.glass.style == GlassStyle::Flat { 0.96 } else { fill };
             let (tr, tg, tb) = self.glass.rgb();
-            let tint = D2D1_COLOR_F { r: tr * 0.3, g: tg * 0.3, b: tb * 0.3, a: fill * a };
+            // On light glass, the panels are as light as the bar, a little more solid.
+            let (k, fill) = if light() { (1.0, (fill + 0.12).min(0.96)) } else { (0.3, fill) };
+            let tint = D2D1_COLOR_F { r: tr * k, g: tg * k, b: tb * k, a: fill * a };
             c.FillRoundedRectangle(&shape, &solid(tint)?);
             let sheen = [(0.0, a * shine * 0.12), (0.3, 0.0), (1.0, a * shine * 0.03)];
             c.FillRoundedRectangle(&shape, &self.vertical(panel, &sheen)?);
@@ -1389,7 +1584,7 @@ impl Renderer {
                             // Luces' accent: white, with dark text on it.
                             let d = Rect { x: at.x + (at.w - 30.0) / 2.0, y: at.y + (at.h - 30.0) / 2.0, w: 30.0, h: 30.0 };
                             c.FillRoundedRectangle(&d.rounded(15.0), &solid(0.95)?);
-                            ink = D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a };
+                            ink = on_white(a);
                         }
                         self.text(&day.number.to_string(), &self.day_font, at, &ink)?;
                     }
@@ -1547,7 +1742,7 @@ impl Renderer {
                         c.FillRoundedRectangle(&at.rounded(at.h / 2.0), &solid(if on { 0.92 } else { 0.2 } + if lit { 0.06 } else { 0.0 })?);
                         let d = at.h - 8.0;
                         let knob = Rect { x: if on { at.x + at.w - d - 4.0 } else { at.x + 4.0 }, y: at.y + 4.0, w: d, h: d };
-                        let ink = if on { D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a } } else { white(0.9 * a) };
+                        let ink = if on { on_white(a) } else { white(0.9 * a) };
                         c.FillRoundedRectangle(&knob.rounded(d / 2.0), &c.CreateSolidColorBrush(&ink, None)?);
                     }
                     Hit::Back => {
@@ -1586,7 +1781,7 @@ impl Renderer {
                         };
                         let fill = if on { 0.92 } else { 0.1 } + if lit { 0.05 } else { 0.0 };
                         c.FillRoundedRectangle(&at.rounded(at.h / 2.0), &solid(fill)?);
-                        let dark = D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a };
+                        let dark = on_white(a);
                         let ink = if on { dark } else { white(0.95 * a) };
                         self.text(glyph, &self.symbol_font, Rect { w: 44.0, ..at }, &ink)?;
                         self.text(name, &self.row_font, Rect { x: at.x + 42.0, w: at.w - 42.0 - more.w, ..at }, &ink)?;
