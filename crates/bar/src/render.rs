@@ -912,12 +912,11 @@ impl Renderer {
                 c.FillRoundedRectangle(&shape, &b);
             }
 
-            // Darker and stronger over another window, which may be white like the text.
-            let over = if flat { 1.0 } else { 1.0 - lens };
-            let a = if flat { 0.94 } else { (self.glass.fill + 0.2 * self.glass.softness() + 0.2 * over).min(1.0) };
+            // One colour and strength whatever lies behind: it used to turn darker and stronger over a window, and the bar changed
+            // its whole tone as soon as a window touched it.
+            let a = if flat { 0.94 } else { (self.glass.fill + 0.2 * self.glass.softness()).min(1.0) };
             let (tr, tg, tb) = self.glass.rgb();
-            let d = 1.0 - 0.68 * over;
-            let tint = D2D1_COLOR_F { r: tr * d, g: tg * d, b: tb * d, a };
+            let tint = D2D1_COLOR_F { r: tr, g: tg, b: tb, a };
             c.FillRoundedRectangle(&shape, &c.CreateSolidColorBrush(&tint, None)?);
             c.FillRoundedRectangle(&shape, &self.vertical(bar, &[(0.0, shine * 0.16), (0.42, 0.0), (1.0, shine * 0.05)])?);
 
