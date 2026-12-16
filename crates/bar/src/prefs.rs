@@ -4,7 +4,7 @@ use crate::app::{push, Event};
 use crate::motion::Spring;
 use crate::pane::{Pane, Stage};
 use crate::render::{Font, Ink, Piece, Rect, SHADOW};
-use cornisa_config::{Align, Bars, Config, Edge, Glass, GlassStyle, Widget, Windows, MAX_HEIGHT, MAX_MARGIN, MIN_HEIGHT};
+use cornisa_config::{Align, Bars, Card, Config, Edge, Glass, GlassStyle, Placed, Widget, Windows, MAX_HEIGHT, MAX_MARGIN, MIN_HEIGHT};
 use cornisa_shell::{apps, autostart};
 use cornisa_shell::win_key::Chord;
 use windows::core::Result;
@@ -34,20 +34,32 @@ enum Section {
     Bar,
     Glass,
     Widgets,
+    Desk,
+    Shelves,
     Menus,
     Screens,
     General,
 }
 
 impl Section {
-    const ALL: [Section; 6] =
-        [Section::Bar, Section::Glass, Section::Widgets, Section::Menus, Section::Screens, Section::General];
+    const ALL: [Section; 8] = [
+        Section::Bar,
+        Section::Glass,
+        Section::Widgets,
+        Section::Desk,
+        Section::Shelves,
+        Section::Menus,
+        Section::Screens,
+        Section::General,
+    ];
 
     fn name(self) -> (&'static str, &'static str) {
         match self {
             Section::Bar => ("Barra", "\u{e90e}"),
             Section::Glass => ("Cristal", "\u{e790}"),
             Section::Widgets => ("Widgets", "\u{e9d9}"),
+            Section::Desk => ("Escritorio", "\u{e80f}"),
+            Section::Shelves => ("Bibliotecas", "\u{e8f1}"),
             Section::Menus => ("Menús de Windows", "\u{e700}"),
             Section::Screens => ("Pantallas", "\u{e7f4}"),
             Section::General => ("General", "\u{e713}"),
@@ -72,6 +84,9 @@ enum Switch {
     Numbers,
     EveryScreen,
     OwnWindows,
+    /// The widgets on the desktop, and each of them.
+    Desk,
+    Card(Card),
 }
 
 impl Switch {
@@ -92,6 +107,8 @@ impl Switch {
             Switch::Numbers => c.menus.numbers,
             Switch::EveryScreen => c.bars == Bars::All,
             Switch::OwnWindows => c.windows == Windows::Own,
+            Switch::Desk => c.desk.on,
+            Switch::Card(f) => c.desk.cards.iter().any(|p| p.card == f),
         }
     }
 
@@ -114,6 +131,9 @@ impl Switch {
             Switch::Numbers => c.menus.numbers = on,
             Switch::EveryScreen => c.bars = if on { Bars::All } else { Bars::Primary },
             Switch::OwnWindows => c.windows = if on { Windows::Own } else { Windows::All },
+            Switch::Desk => c.desk.on = on,
+            Switch::Card(f) if on => c.desk.cards.push(Placed { card: f, at: None }),
+            Switch::Card(f) => c.desk.cards.retain(|p| p.card != f),
         }
     }
 }
@@ -212,6 +232,11 @@ enum Act {
     Choose(Choice),
     Slide(Slider),
     ResetGlass,
+    /// Write the weather's city.
+    City,
+    /// Write the name of a new library of apps.
+    NewShelf,
+    DropShelf(u32),
     Autostart,
     /// Where the settings are.
     Folder,
@@ -229,6 +254,12 @@ enum Row {
     Slider(&'static str, Slider),
     Button(&'static str, Act),
     Autostart,
+    /// The weather's city, which is written.
+    City,
+    /// Where a new library's name is written.
+    NewShelf,
+    /// A library: its id, name and how many apps it has.
+    Shelf(u32, String, usize),
     /// Two lines of text.
     Note(&'static str),
 }
@@ -278,6 +309,26 @@ fn rows(s: Section, c: &Config) -> Vec<Row> {
             Row::Switch("Memoria (RAM)", Switch::Widget(Widget::Ram)),
             Row::Note("Para cambiar el orden, arrástralos en la barra."),
         ],
+        Section::Desk => vec![
+            Row::Switch("Widgets en el escritorio", Switch::Desk),
+            Row::Maybe("Reloj", Switch::Card(Card::Clock), c.desk.on),
+            Row::Maybe("Tiempo", Switch::Card(Card::Weather), c.desk.on),
+            Row::Maybe("Calendario", Switch::Card(Card::Calendar), c.desk.on),
+            Row::Maybe("Equipo (CPU, GPU y RAM)", Switch::Card(Card::Meters), c.desk.on),
+            Row::Maybe("Música", Switch::Card(Card::Music), c.desk.on),
+            Row::Maybe("Papelera", Switch::Card(Card::Bin), c.desk.on),
+            Row::City,
+            Row::Note("Clic derecho en un widget para colocarlos en la rejilla. El tiempo es de Open-Meteo."),
+        ],
+        Section::Shelves => {
+            let mut all = Vec::new();
+            if c.desk.shelves.len() < cornisa_config::Desk::SHELVES {
+                all.push(Row::NewShelf);
+            }
+            all.extend(c.desk.shelves.iter().map(|s| Row::Shelf(s.id, s.name.clone(), s.apps.len())));
+            all.push(Row::Note("Cada biblioteca es un widget del escritorio. Sus apps se añaden desde el menú Inicio, con clic derecho."));
+            all
+        }
         Section::Menus => vec![
             Row::Switch("Inicio (tecla Windows)", Switch::WinKey),
             Row::Switch("Ajustes rápidos (Win + A)", Switch::Quick),
@@ -321,6 +372,8 @@ pub struct Prefs {
     focus: Option<Act>,
     /// Where the window was taken to be moved, px.
     grab: Option<(i32, i32)>,
+    /// What is being written, until Enter: the city or a new library's name.
+    typing: Option<(Act, String)>,
 }
 
 impl Prefs {
@@ -343,6 +396,7 @@ impl Prefs {
             pressed: None,
             focus: None,
             grab: None,
+            typing: None,
         };
         p.render();
         p.stage.show();
@@ -452,6 +506,32 @@ impl Prefs {
                     out.push(text(name, Font::Day, b, 1.0));
                     hits.push((b, a));
                 }
+                Row::City => {
+                    out.push(text("Ciudad del tiempo", Font::Row, label, 0.95));
+                    let city = self.cfg.desk.city.trim();
+                    let (shown, empty) = if city.is_empty() { ("Tu ubicación de Windows", true) } else { (city, false) };
+                    self.field(Act::City, shown, empty, at, &mut out, &mut hits);
+                }
+                Row::NewShelf => {
+                    out.push(text("Nueva biblioteca", Font::Row, label, 0.95));
+                    self.field(Act::NewShelf, "Su nombre, y Enter", true, at, &mut out, &mut hits);
+                }
+                Row::Shelf(id, name, apps) => {
+                    out.push(text(&name, Font::Row, Rect { w: INNER - 200.0, ..label }, 0.95));
+                    let count = match apps {
+                        0 => "Sin apps".to_string(),
+                        1 => "1 app".to_string(),
+                        n => format!("{n} apps"),
+                    };
+                    let bin = Rect { x: right - 8.0 - 36.0, y: at.y + 4.0, w: 36.0, h: 36.0 };
+                    out.push(text(&count, Font::Small, Rect { x: bin.x - 110.0, w: 100.0, ..at }, 0.6));
+                    let drop = Act::DropShelf(id);
+                    if lit(drop) {
+                        out.push(Piece::Fill(bin, 12.0, Ink::Red));
+                    }
+                    out.push(text("\u{e74d}", Font::Glyph, bin, 0.9));
+                    hits.push((bin, drop));
+                }
                 Row::Note(t) => {
                     out.push(text(t, Font::Body, Rect { y: at.y + 6.0, h: 38.0, ..label }, 0.6));
                 }
@@ -468,6 +548,24 @@ impl Prefs {
             out.push(Piece::Edge(*at, (at.h / 2.0).min(12.0), Ink::White(0.8)));
         }
         (out, hits)
+    }
+
+    /// A box where text is written, at the right of its row. `empty`: what it shows is only a hint.
+    fn field(&self, a: Act, shown: &str, empty: bool, at: Rect, out: &mut Vec<Piece>, hits: &mut Vec<(Rect, Act)>) {
+        let field = Rect { x: at.x + at.w - 8.0 - 220.0, y: at.y + 7.0, w: 220.0, h: 30.0 };
+        let writing = self.typing.as_ref().filter(|(f, _)| *f == a);
+        let fill = if writing.is_some() { 0.18 } else if self.hot == Some(a) { 0.12 } else { 0.08 };
+        out.push(Piece::Fill(field, 10.0, Ink::White(fill)));
+        let inside = Rect { x: field.x + 10.0, w: field.w - 20.0, ..field };
+        let (t, alpha) = match writing {
+            Some((_, t)) => (format!("{t}|"), 1.0),
+            None => (shown.to_string(), if empty { 0.45 } else { 0.95 }),
+        };
+        out.push(Piece::Text(t, Font::Small, inside, Ink::White(alpha)));
+        if writing.is_some() {
+            out.push(Piece::Edge(field, 10.0, Ink::White(0.6)));
+        }
+        hits.push((field, a));
     }
 
     fn switch(&self, name: &str, a: Act, can: bool, at: Rect, out: &mut Vec<Piece>, hits: &mut Vec<(Rect, Act)>) {
@@ -523,6 +621,14 @@ impl Prefs {
             Act::Flip(s) => self.change(true, |c| s.flip(c)),
             Act::Choose(o) => self.change(true, |c| o.choose(c)),
             Act::ResetGlass => self.change(true, |c| c.glass = Glass::default()),
+            Act::City | Act::NewShelf => {
+                if self.typing.as_ref().is_none_or(|(f, _)| *f != a) {
+                    self.written();
+                    let start = if a == Act::City { self.cfg.desk.city.clone() } else { String::new() };
+                    self.typing = Some((a, start));
+                }
+            }
+            Act::DropShelf(id) => self.change(true, |c| c.desk.drop_shelf(id)),
             Act::Autostart => {
                 let me = std::env::current_exe().ok().filter(|_| !self.start);
                 if let Err(e) = autostart::set(me.as_deref()) {
@@ -542,7 +648,27 @@ impl Prefs {
         }
     }
 
+    /// Keeps what was being written: the city, or a new library.
+    fn written(&mut self) {
+        let Some((field, t)) = self.typing.take() else { return };
+        let t = t.trim().to_string();
+        match field {
+            Act::City if t != self.cfg.desk.city => self.change(true, |c| c.desk.city = t),
+            Act::NewShelf if !t.is_empty() => self.change(true, |c| _ = c.desk.add_shelf(&t)),
+            _ => {}
+        }
+    }
+
     fn key(&mut self, key: VIRTUAL_KEY) {
+        if let Some((_, t)) = &mut self.typing {
+            match key {
+                VK_RETURN | VK_TAB => self.written(),
+                VK_ESCAPE => self.typing = None,
+                VK_BACK => _ = t.pop(),
+                _ => {}
+            }
+            return;
+        }
         let back = key == VK_UP || key == VK_LEFT || (key == VK_TAB && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0);
         match (key, self.focus) {
             (VK_ESCAPE, _) => self.stage.close(true),
@@ -629,6 +755,9 @@ impl Pane for Prefs {
                 }
                 self.focus = None;
                 self.pressed = self.hit(x / k, y / k);
+                if self.pressed != Some(Act::City) {
+                    self.written();
+                }
                 match self.pressed {
                     Some(Act::Slide(s)) => self.slide(s, x / k),
                     None if y / k < PANEL.y + HEADER => {
@@ -649,6 +778,15 @@ impl Pane for Prefs {
             }
             Event::CaptureLost => self.release(),
             Event::Key(key) => self.key(VIRTUAL_KEY(key)),
+            Event::Char(c) => {
+                let Some((_, t)) = &mut self.typing else { return };
+                // Control characters (Backspace, Enter…) come as keys.
+                if let Some(c) = char::from_u32(c as u32).filter(|c| !c.is_control()) {
+                    if t.chars().count() < 60 {
+                        t.push(c);
+                    }
+                }
+            }
             // Changed from the bar's own menu, or by dragging something on it.
             Event::Config(from, cfg) if from != window.0 as isize => {
                 self.cfg = *cfg;

@@ -1,6 +1,7 @@
 //! Everything the bar needs to know about the Windows shell. No drawing here.
 
 pub mod appbar;
+pub mod accent;
 pub mod apps;
 pub mod audio;
 pub mod autostart;
@@ -23,6 +24,8 @@ pub mod taskbar;
 pub mod thumbs;
 pub mod tray;
 pub mod wallpaper;
+pub mod bin;
+pub mod weather;
 pub mod wifi;
 pub mod win_key;
 pub mod windows_list;

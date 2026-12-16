@@ -35,6 +35,7 @@ impl App {
             Event::Config(from, cfg) => self.apply_config(*cfg, from == self.hwnd.0 as isize),
             Event::Media => self.media_changed(),
             Event::Stats => self.read_meters(),
+            Event::Weather | Event::Dropped(_) => {}
             // For the Start menu.
             Event::StartData => {
                 let open = self.popup.as_ref().filter(|p| p.is_menu() && !p.closing()).map(|p| p.owner.clone());

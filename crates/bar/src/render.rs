@@ -144,7 +144,7 @@ pub struct StartCell<'a> {
 }
 
 /// Place, text, and whether the pointer is on it.
-pub type MenuRow = (Rect, &'static str, bool);
+pub type MenuRow<'a> = (Rect, &'a str, bool);
 
 pub struct StartScene<'a> {
     pub panel: Rect,
@@ -160,7 +160,7 @@ pub struct StartScene<'a> {
     pub user_lit: bool,
     pub power_at: Rect,
     pub power_lit: bool,
-    pub menu: Option<(Rect, Vec<MenuRow>)>,
+    pub menu: Option<(Rect, Vec<MenuRow<'a>>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,6 +176,18 @@ pub enum Font {
     Glyph,
     /// A bigger one.
     Symbol,
+    /// The desktop clock.
+    Clock,
+    /// Big figures of the desktop widgets.
+    Large,
+    /// Small and centred: a name under an icon.
+    Caption,
+    /// A widget's heading: small and semibold.
+    Header,
+    /// A colour emoji, big.
+    Emoji,
+    /// Big figures at the right: a percentage.
+    Figure,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,6 +197,8 @@ pub enum Ink {
     Dark,
     Red,
     Colour(f32, f32, f32),
+    /// Black, this strong.
+    Shade(f32),
 }
 
 /// What the simpler windows are made of, in drawing order.
@@ -278,11 +292,17 @@ pub struct Renderer {
     day_font: IDWriteTextFormat,
     title_font: IDWriteTextFormat,
     small_font: IDWriteTextFormat,
+    caption_font: IDWriteTextFormat,
+    header_font: IDWriteTextFormat,
+    emoji_font: IDWriteTextFormat,
+    figure_font: IDWriteTextFormat,
     search_font: IDWriteTextFormat,
     tile_font: IDWriteTextFormat,
     song_font: IDWriteTextFormat,
     body_font: IDWriteTextFormat,
     label_font: IDWriteTextFormat,
+    clock_font: IDWriteTextFormat,
+    large_font: IDWriteTextFormat,
     _target: DesktopWindowTarget,
     root: ContainerVisual,
     acrylic: SpriteVisual,
@@ -301,7 +321,7 @@ pub struct Renderer {
 
 /// Costly images, rebuilt only when the bar's size or the wallpaper changes.
 struct Baked {
-    bar: Rect,
+    bar: Rect, radius: f32,
     lens: Option<ID2D1Bitmap1>,
     /// The wallpaper or the blur changed: only the lens has to be made again.
     stale: bool,
@@ -416,8 +436,14 @@ impl Renderer {
                 day_font: font(13.0, normal, centred)?,
                 title_font: font(14.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 small_font: font(11.5, normal, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                caption_font: font(11.5, normal, centred)?,
+                header_font: font(11.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                emoji_font: format(w!("Segoe UI Emoji"), 44.0, normal, centred)?,
+                figure_font: font(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING)?,
                 song_font: font(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 label_font: font(10.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, centred)?,
+                clock_font: format(w!("Segoe UI Variable Display"), 64.0, DWRITE_FONT_WEIGHT_LIGHT, DWRITE_TEXT_ALIGNMENT_LEADING)?,
+                large_font: format(w!("Segoe UI Variable Display"), 30.0, DWRITE_FONT_WEIGHT_SEMI_LIGHT, DWRITE_TEXT_ALIGNMENT_LEADING)?,
                 ctx,
                 swap,
                 dwrite,
@@ -537,45 +563,45 @@ impl Renderer {
         }
     }
 
-    fn bake(&mut self, bar: Rect) -> Result<()> {
-        let same_bar = self.baked.as_ref().is_some_and(|b| b.bar == bar);
+    fn bake(&mut self, bar: Rect, radius: f32) -> Result<()> {
+        let same_bar = self.baked.as_ref().is_some_and(|b| b.bar == bar && b.radius == radius);
         if same_bar && self.baked.as_ref().is_some_and(|b| !b.stale) {
             return Ok(());
         }
         let (map, shadow) = match self.baked.take().filter(|_| same_bar) {
             Some(b) => (b.map, b.shadow),
-            None => (self.bake_map(bar)?, self.bake_shadow(bar)?),
+            None => (self.bake_map(bar, radius)?, self.bake_shadow(bar, radius)?),
         };
         let lens = match &self.strip {
-            Some(strip) if self.refracts() => Some(self.bake_lens(bar, strip, &map)?),
+            Some(strip) if self.refracts() => Some(self.bake_lens(bar, radius, strip, &map)?),
             _ => None,
         };
-        self.baked = Some(Baked { bar, lens, stale: false, map, shadow });
+        self.baked = Some(Baked { bar, radius, lens, stale: false, map, shadow });
         if same_bar {
             return Ok(());
         }
 
         let k = self.scale;
         let size = Vector2 { X: bar.w * k, Y: bar.h * k };
-        let r = bar.h * k / 2.0;
+        let r = radius * k;
         self.acrylic.SetOffset(Vector3 { X: bar.x * k, Y: bar.y * k, Z: 0.0 })?;
         self.acrylic.SetSize(size)?;
         self.acrylic_shape.SetSize(size)?;
         self.acrylic_shape.SetCornerRadius(Vector2 { X: r, Y: r })
     }
 
-    fn bake_map(&self, bar: Rect) -> Result<ID2D1Bitmap1> {
+    fn bake_map(&self, bar: Rect, radius: f32) -> Result<ID2D1Bitmap1> {
         let k = self.scale;
         let (w, h) = ((bar.w * k).round() as u32, (bar.h * k).round() as u32);
-        let data = lens::displacement_map(w as usize, h as usize, h as f32 / 2.0, k);
+        let data = lens::displacement_map(w as usize, h as usize, radius * k, k);
         self.bitmap(&Pixels { width: w, height: h, data })
     }
 
     /// Same recipe as Luces: blur, saturate(1.8) brightness(1.06), then the rim's displacement.
-    fn bake_lens(&self, bar: Rect, strip: &ID2D1Bitmap1, map: &ID2D1Bitmap1) -> Result<ID2D1Bitmap1> {
+    fn bake_lens(&self, bar: Rect, radius: f32, strip: &ID2D1Bitmap1, map: &ID2D1Bitmap1) -> Result<ID2D1Bitmap1> {
         let k = self.scale;
         let (w, h) = ((bar.w * k).round() as u32, (bar.h * k).round() as u32);
-        let radius = h as f32 / 2.0;
+        let radius = radius * k;
         unsafe {
             let blur = self.ctx.CreateEffect(&CLSID_D2D1GaussianBlur)?;
             blur.SetInput(0, strip, true);
@@ -613,14 +639,14 @@ impl Renderer {
     }
 
     /// Soft drop shadow around the bar, with the bar's own shape cut out.
-    fn bake_shadow(&self, bar: Rect) -> Result<ID2D1Bitmap1> {
+    fn bake_shadow(&self, bar: Rect, radius: f32) -> Result<ID2D1Bitmap1> {
         let k = self.scale;
         let m = SHADOW * k;
         let px = Rect { x: m, y: m, w: bar.w * k, h: bar.h * k };
         let (w, h) = ((px.w + 2.0 * m).ceil() as u32, (px.h + 2.0 * m).ceil() as u32);
         unsafe {
             let shape = self.offscreen(w, h, |c| {
-                c.FillRoundedRectangle(&px.rounded(px.h / 2.0), &c.CreateSolidColorBrush(&black(1.0), None)?);
+                c.FillRoundedRectangle(&px.rounded(radius * k), &c.CreateSolidColorBrush(&black(1.0), None)?);
                 Ok(())
             })?;
             let fx = self.ctx.CreateEffect(&CLSID_D2D1Shadow)?;
@@ -656,6 +682,48 @@ impl Renderer {
         }
     }
 
+    /// A widget of the desktop: the bar's own glass (the blur of what is behind, the refracted wallpaper, the tint and the
+    /// rims) on a card with rounded corners, and what is on it.
+    pub fn draw_card(&mut self, card: Rect, radius: f32, pieces: &[Piece]) -> Result<()> {
+        self.bake(card, radius)?;
+        let flat = self.glass.style == GlassStyle::Flat;
+        let clear = self.live && self.strip.is_none() && self.glass.style == GlassStyle::Liquid;
+        let lens = if self.refracts() || clear { 1.0 } else { 0.0 };
+        self.acrylic.SetIsVisible(!flat && lens < 1.0)?;
+        self.acrylic.SetOpacity(1.0)?;
+        self.panel.SetIsVisible(false)?;
+        unsafe {
+            let buffer: IDXGISurface = self.swap.GetBuffer(0)?;
+            let target = self.ctx.CreateBitmapFromDxgiSurface(&buffer, Some(&props(96.0 * self.scale, true)))?;
+            self.ctx.SetTarget(&target);
+            self.ctx.BeginDraw();
+            self.ctx.Clear(None);
+            let drawn = self.draw_glass(card, radius, lens, flat, None).and_then(|_| pieces.iter().try_for_each(|p| self.piece(p)));
+            let ended = self.ctx.EndDraw(None, None);
+            self.ctx.SetTarget(None);
+            drawn.and(ended)?;
+            self.swap.Present(1, DXGI_PRESENT(0)).ok()
+        }
+    }
+
+    /// Only what is given, on nothing: the grid the desktop widgets are placed on.
+    pub fn draw_plain(&self, pieces: &[Piece]) -> Result<()> {
+        self.acrylic.SetIsVisible(false)?;
+        self.panel.SetIsVisible(false)?;
+        unsafe {
+            let buffer: IDXGISurface = self.swap.GetBuffer(0)?;
+            let target = self.ctx.CreateBitmapFromDxgiSurface(&buffer, Some(&props(96.0 * self.scale, true)))?;
+            self.ctx.SetTarget(&target);
+            self.ctx.BeginDraw();
+            self.ctx.Clear(None);
+            let drawn = pieces.iter().try_for_each(|p| self.piece(p));
+            let ended = self.ctx.EndDraw(None, None);
+            self.ctx.SetTarget(None);
+            drawn.and(ended)?;
+            self.swap.Present(1, DXGI_PRESENT(0)).ok()
+        }
+    }
+
     /// A glass panel and what is on it, on a window of its own.
     pub fn draw_panel(&self, panel: Rect, pieces: &[Piece]) -> Result<()> {
         const RADIUS: f32 = 22.0;
@@ -681,6 +749,7 @@ impl Renderer {
             Ink::Dark => D2D1_COLOR_F { r: 0.035, g: 0.035, b: 0.043, a: 1.0 },
             Ink::Red => D2D1_COLOR_F { r: 0.91, g: 0.27, b: 0.27, a: 1.0 },
             Ink::Colour(r, g, b) => D2D1_COLOR_F { r: *r, g: *g, b: *b, a: 1.0 },
+            Ink::Shade(a) => black(*a),
         };
         unsafe {
             let c = &self.ctx;
@@ -698,6 +767,12 @@ impl Renderer {
                         Font::Day => &self.day_font,
                         Font::Glyph => &self.glyph_font,
                         Font::Symbol => &self.symbol_font,
+                        Font::Clock => &self.clock_font,
+                        Font::Large => &self.large_font,
+                        Font::Caption => &self.caption_font,
+                        Font::Header => &self.header_font,
+                        Font::Emoji => &self.emoji_font,
+                        Font::Figure => &self.figure_font,
                     };
                     self.text(t, f, *at, &colour(ink))?;
                 }
@@ -848,7 +923,7 @@ impl Renderer {
 
     /// An error here means the graphics device was lost: the caller rebuilds the renderer.
     pub fn draw(&mut self, s: &Scene) -> Result<()> {
-        self.bake(s.bar)?;
+        self.bake(s.bar, s.bar.h / 2.0)?;
         let flat = self.glass.style == GlassStyle::Flat;
         let clear = self.live && self.strip.is_none() && self.glass.style == GlassStyle::Liquid;
         let lens = if self.refracts() || clear { s.lens } else { 0.0 };
@@ -866,7 +941,7 @@ impl Renderer {
             self.ctx.SetTarget(&target);
             self.ctx.BeginDraw();
             self.ctx.Clear(None);
-            let drawn = self.draw_glass(s, lens, flat).and_then(|_| self.draw_content(s));
+            let drawn = self.draw_glass(s.bar, s.bar.h / 2.0, lens, flat, Some((s.light, s.light_strength))).and_then(|_| self.draw_content(s));
             let drawn = drawn.and_then(|_| s.popup.as_ref().map_or(Ok(()), |p| self.draw_popup(p)));
             let ended = self.ctx.EndDraw(None, None);
             self.ctx.SetTarget(None);
@@ -892,11 +967,10 @@ impl Renderer {
         unsafe { target.CreateGradientStopCollection(&g, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP) }
     }
 
-    unsafe fn draw_glass(&self, s: &Scene, lens: f32, flat: bool) -> Result<()> {
+    unsafe fn draw_glass(&self, bar: Rect, r: f32, lens: f32, flat: bool, light: Option<((f32, f32), f32)>) -> Result<()> {
         unsafe {
             let c = &self.ctx;
-            let (bar, k, shine) = (s.bar, self.scale, self.glass.shine);
-            let r = bar.h / 2.0;
+            let (k, shine) = (self.scale, self.glass.shine);
             let shape = bar.rounded(r);
             let baked = self.baked.as_ref().expect("draw() bakes first");
 
@@ -921,10 +995,10 @@ impl Renderer {
             c.FillRoundedRectangle(&shape, &self.vertical(bar, &[(0.0, shine * 0.16), (0.42, 0.0), (1.0, shine * 0.05)])?);
 
             // The light that follows the pointer.
-            if s.light_strength > 0.0 {
-                let g = self.stops(&[(0.0, shine * 0.16 * s.light_strength), (1.0, 0.0)])?;
+            if let Some(((lx, ly), strength)) = light.filter(|(_, s)| *s > 0.0) {
+                let g = self.stops(&[(0.0, shine * 0.16 * strength), (1.0, 0.0)])?;
                 let p = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
-                    center: Vector2 { X: s.light.0, Y: s.light.1 },
+                    center: Vector2 { X: lx, Y: ly },
                     gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
                     radiusX: 98.0,
                     radiusY: 98.0,
@@ -945,7 +1019,8 @@ impl Renderer {
         let t: Vec<u16> = t.encode_utf16().collect();
         unsafe {
             let b = self.ctx.CreateSolidColorBrush(colour, None)?;
-            let opt = D2D1_DRAW_TEXT_OPTIONS_NONE;
+            // Emoji in their own colours; other text is unchanged by it.
+            let opt = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
             self.ctx.DrawText(&t, font, &at.d2d(), &b, opt, DWRITE_MEASURING_MODE_NATURAL);
             Ok(())
         }

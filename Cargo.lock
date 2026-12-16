@@ -46,6 +46,7 @@ name = "cornisa-shell"
 version = "0.1.0"
 dependencies = [
  "cornisa-config",
+ "serde_json",
  "windows",
  "windows-collections",
  "windows-core",

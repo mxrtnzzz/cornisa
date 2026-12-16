@@ -1,6 +1,7 @@
 //! The bar's window and message loop. Nothing is polled: the thread sleeps in `GetMessage` and only
 //! runs a frame loop while something is actually moving.
 
+mod desk;
 mod events;
 mod hub;
 mod items;
@@ -10,6 +11,7 @@ mod widgets;
 
 pub use hub::run;
 use hub::on_event;
+use desk::Desk;
 use popups::warn_shortcut_taken;
 
 use crate::motion::Spring;
@@ -201,6 +203,10 @@ pub enum Event {
     Media,
     /// Time to read the meters.
     Stats,
+    /// The weather changed.
+    Weather,
+    /// Files let go on a window, from Explorer.
+    Dropped(Vec<String>),
     /// The song advances on the open panel.
     PlayerTick,
     /// Screens were connected, removed or rearranged.

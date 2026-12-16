@@ -33,11 +33,18 @@ pub fn run() -> Result<()> {
             lpszClassName: w!("Cornisa.Start"),
             ..Default::default()
         });
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(desk::proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: desk::CLASS,
+            ..Default::default()
+        });
         SHELL_MESSAGE.set(RegisterWindowMessageW(w!("SHELLHOOK")));
         TASKBAR_CREATED.set(RegisterWindowMessageW(w!("TaskbarCreated")));
         RELOAD.set(RegisterWindowMessageW(guard::RELOAD));
 
-        let mut hub = Hub { compositor: Compositor::new()?, bars: Vec::new(), start: None, panes: Vec::new() };
+        let mut hub = Hub { compositor: Compositor::new()?, bars: Vec::new(), start: None, panes: Vec::new(), desk: None };
         let mut cfg = Config::load();
         for p in &mut cfg.pinned {
             if let Some(t) = apps::instead_of(&p.target) {
@@ -57,6 +64,10 @@ pub fn run() -> Result<()> {
             hook(EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
         ];
         hub.match_screens();
+        match Desk::new(hub.compositor.clone(), &hub.bars[0].cfg) {
+            Ok(d) => hub.desk = Some(d),
+            Err(e) => cornisa_config::note!("cornisa: no desktop widgets: {e}"),
+        }
         hub.bars[0].guardian.start();
         win_key::listen(hub.bars[0].hwnd, WM_CHORD);
         hub.main_loop();
@@ -105,6 +116,8 @@ pub(super) struct Hub {
     start: Option<StartMenu>,
     /// The other menus of ours that are open or fading out.
     panes: Vec<Box<dyn Pane>>,
+    /// The widgets on the desktop.
+    desk: Option<Desk>,
 }
 
 impl Hub {
@@ -371,6 +384,17 @@ impl Hub {
                 if let Event::Config(..) = e {
                     self.panes.iter_mut().for_each(|p| p.handle(e.clone()));
                 }
+                if let Some(d) = &mut self.desk {
+                    match &e {
+                        Event::Config(_, c) => d.configure(c),
+                        Event::Monitors => d.handle(to, Event::Monitors),
+                        _ => {}
+                    }
+                    if d.owns(to) {
+                        d.handle(to, e);
+                        continue;
+                    }
+                }
                 if let Some(p) = self.panes.iter_mut().find(|p| p.stage().window.0 as isize == to) {
                     p.handle(e);
                     continue;
@@ -412,6 +436,9 @@ impl Hub {
                 }
             }
             self.panes.retain(|p| !p.stage().gone());
+            if let Some(d) = &mut self.desk {
+                d.render();
+            }
             let mut open: Vec<RECT> = self.start.iter().filter(|s| !s.closing()).map(|s| s.screen).collect();
             let menus = self.panes.iter().filter(|p| !p.stage().closing() && p.chord() != Some(Chord::Next));
             open.extend(menus.map(|p| p.stage().screen));
@@ -439,7 +466,7 @@ pub(super) unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, h: H
     }
 }
 
-unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub(super) unsafe extern "system" fn wndproc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let (x, y) = ((lp.0 & 0xffff) as i16 as f32, ((lp.0 >> 16) & 0xffff) as i16 as f32);
     let me = h.0 as isize;
     match msg {

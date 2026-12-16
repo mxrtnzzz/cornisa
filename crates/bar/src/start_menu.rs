@@ -140,6 +140,8 @@ enum Command {
     Admin(Entry),
     PinStart(Entry),
     PinBar(Entry),
+    /// Into or out of a library of the desktop.
+    Shelf(u32, Entry),
     Folder(Entry),
     Power(Power),
     Web(String),
@@ -147,7 +149,7 @@ enum Command {
 
 struct Menu {
     at: Rect,
-    rows: Vec<(&'static str, Command)>,
+    rows: Vec<(String, Command)>,
 }
 
 pub struct StartMenu {
@@ -427,7 +429,8 @@ impl StartMenu {
         Some(Hit::Cell(i))
     }
 
-    fn show_menu(&mut self, x: f32, y: f32, rows: Vec<(&'static str, Command)>) {
+    fn show_menu(&mut self, x: f32, y: f32, rows: Vec<(&str, Command)>) {
+        let rows: Vec<(String, Command)> = rows.into_iter().map(|(t, c)| (t.to_string(), c)).collect();
         let h = MENU_ROW * rows.len() as f32 + 12.0;
         let p = self.panel;
         let at = Rect {
@@ -442,7 +445,23 @@ impl StartMenu {
 
     fn cell_menu(&mut self, i: usize, x: f32, y: f32) {
         let Some(e) = self.cells[i].entry.clone() else { return };
+        // Each library: put the app in it or take it out.
+        let shelves: Vec<(String, Command)> = match e.kind {
+            Kind::App => self
+                .cfg
+                .desk
+                .shelves
+                .iter()
+                .map(|s| {
+                    let inside = s.apps.iter().any(|a| a.target.eq_ignore_ascii_case(&e.target));
+                    let label = if inside { format!("Quitar de «{}»", s.name) } else { format!("Añadir a «{}»", s.name) };
+                    (label, Command::Shelf(s.id, e.clone()))
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         let mut rows = vec![("Abrir", Command::Open(e.clone()))];
+        rows.extend(shelves.iter().map(|(t, c)| (t.as_str(), c.clone())));
         match e.kind {
             Kind::App => {
                 let here = self.pinned().contains(&e);
@@ -473,6 +492,11 @@ impl StartMenu {
                 let pins: Vec<Pin> = pins.into_iter().map(pin).collect();
                 self.change(|cfg| cfg.start_pinned = Some(pins));
                 self.arrange();
+                return;
+            }
+            Command::Shelf(id, e) => {
+                let app = Pin { id: e.target.to_lowercase(), name: e.name, target: e.target };
+                self.change(|cfg| cfg.desk.toggle_app(id, app));
                 return;
             }
             Command::PinBar(e) => {
@@ -769,7 +793,7 @@ impl StartMenu {
         });
         let menu = self.menu.as_ref().map(|m| {
             let rows = Self::menu_rows(m).into_iter().zip(&m.rows).enumerate();
-            (m.at, rows.map(|(i, (r, (t, _)))| (r, *t, self.hot == Some(Hit::Menu(i)))).collect())
+            (m.at, rows.map(|(i, (r, (t, _)))| (r, t.as_str(), self.hot == Some(Hit::Menu(i)))).collect())
         });
         let scene = StartScene {
             panel: self.panel,

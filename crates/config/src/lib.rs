@@ -188,6 +188,8 @@ pub struct Config {
     /// `None` until the user changes the initial ones.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_pinned: Option<Vec<Pin>>,
+    /// The widgets on the desktop.
+    pub desk: Desk,
 }
 
 impl Default for Config {
@@ -209,6 +211,7 @@ impl Default for Config {
             win_key: true,
             menus: Menus::default(),
             start_pinned: None,
+            desk: Desk::default(),
         }
     }
 }
@@ -337,4 +340,107 @@ mod tests {
         let text = serde_json::to_string(&Config::default()).unwrap();
         assert_eq!(Config::parse(&text).unwrap(), Config::default());
     }
+
+    #[test]
+    fn libraries_come_and_go_with_their_widget() {
+        let mut c = Config::default();
+        let games = c.desk.add_shelf(" Juegos ").unwrap();
+        let app = Pin { id: "steam".into(), name: "Steam".into(), target: "steam".into() };
+        c.desk.toggle_app(games, app.clone());
+        assert_eq!(c.desk.shelf(games).unwrap().name, "Juegos");
+        assert!(c.desk.cards.iter().any(|p| p.card == Card::Shelf(games)));
+        let text = serde_json::to_string(&c).unwrap();
+        assert_eq!(Config::parse(&text).unwrap(), c);
+        c.desk.toggle_app(games, app);
+        assert!(c.desk.shelf(games).unwrap().apps.is_empty());
+        c.desk.drop_shelf(games);
+        assert!(c.desk.shelves.is_empty() && !c.desk.cards.iter().any(|p| p.card == Card::Shelf(games)));
+    }
+}
+
+/// A widget on the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Card {
+    Clock,
+    Music,
+    Meters,
+    Calendar,
+    Weather,
+    /// The Recycle Bin.
+    Bin,
+    /// A library of apps, by its `Shelf::id`.
+    Shelf(u32),
+}
+
+impl Card {
+    pub const ALL: [Card; 6] = [Card::Clock, Card::Weather, Card::Calendar, Card::Meters, Card::Music, Card::Bin];
+}
+
+/// A widget and where the user left it: its top left corner on the primary screen, in pixels; `None` where it goes by default.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Placed {
+    pub card: Card,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<(i32, i32)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Desk {
+    pub on: bool,
+    pub cards: Vec<Placed>,
+    /// For the weather; empty for where Windows says the computer is.
+    pub city: String,
+    pub shelves: Vec<Shelf>,
+}
+
+impl Default for Desk {
+    fn default() -> Self {
+        let cards = Card::ALL.iter().map(|&card| Placed { card, at: None }).collect();
+        Self { on: true, cards, city: String::new(), shelves: Vec::new() }
+    }
+}
+
+impl Desk {
+    /// The most libraries there may be: as many as fit in the settings.
+    pub const SHELVES: usize = 7;
+
+    pub fn shelf(&self, id: u32) -> Option<&Shelf> {
+        self.shelves.iter().find(|s| s.id == id)
+    }
+
+    /// A new library, shown on the desktop. `None` when there are as many as there may be.
+    pub fn add_shelf(&mut self, name: &str) -> Option<u32> {
+        if self.shelves.len() >= Self::SHELVES {
+            return None;
+        }
+        let id = self.shelves.iter().map(|s| s.id + 1).max().unwrap_or(0);
+        self.shelves.push(Shelf { id, name: name.trim().to_string(), apps: Vec::new() });
+        self.cards.push(Placed { card: Card::Shelf(id), at: None });
+        Some(id)
+    }
+
+    pub fn drop_shelf(&mut self, id: u32) {
+        self.shelves.retain(|s| s.id != id);
+        self.cards.retain(|p| p.card != Card::Shelf(id));
+    }
+
+    /// Puts the app in the library, or takes it out if it was there.
+    pub fn toggle_app(&mut self, id: u32, app: Pin) {
+        let Some(s) = self.shelves.iter_mut().find(|s| s.id == id) else { return };
+        match s.apps.iter().position(|p| p.id == app.id) {
+            Some(i) => _ = s.apps.remove(i),
+            None => s.apps.push(app),
+        }
+    }
+}
+
+/// A library of apps the user put together, shown as a widget on the desktop.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shelf {
+    pub id: u32,
+    pub name: String,
+    /// Entries of the Start menu: what it opens is `target`.
+    pub apps: Vec<Pin>,
 }
