@@ -52,6 +52,8 @@ El explorador de archivos de Cornisa. Es una copia modificada de [RustyFiles](ht
 
 - Se llama Files y lleva un icono propio: una carpeta de cristal con la píldora de la barra.
 - El tema *Cornisa* viene dentro y es el de serie: cristal casi negro, texto blanco y el cristal líquido HyperGlass, con los valores de la barra.
+- Sigue el cristal de la barra: color, relleno, suavidad, refracción y estilo salen de tu configuración de Cornisa y cambian
+  en cuanto mueves sus controles.
 - Sin las páginas del Dock ni del escritorio de RustyFiles: de eso ya se encarga Cornisa.
 - Cuatro órdenes para el instalador de Cornisa: `--cornisa-default`, `--cornisa-explorer`, `--cornisa-is-default` y
   `--cornisa-uninstall`.
