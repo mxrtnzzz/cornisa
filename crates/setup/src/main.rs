@@ -33,7 +33,7 @@ const PAYLOAD: [(&str, &[u8]); 2] = [
     (BAR, include_bytes!(concat!(env!("OUT_DIR"), "/cornisa.exe"))),
     (GUARDIAN, include_bytes!(concat!(env!("OUT_DIR"), "/cornisa-guardian.exe"))),
 ];
-/// Cornisa Files, the file manager made from RustyFiles, in a folder of its own beside the bar.
+/// Files, the file manager made from RustyFiles, in a folder of its own beside the bar.
 const FILES_DIR: &str = "Files";
 const FILES_EXE: &str = "rustyfiles.exe";
 const FILES: [(&str, &[u8]); 2] = [
@@ -71,6 +71,11 @@ impl Places {
     }
 
     fn files_link(&self) -> PathBuf {
+        self.menu.join("Files.lnk")
+    }
+
+    /// Its shortcut's name before it was called Files.
+    fn old_files_link(&self) -> PathBuf {
         self.menu.join("Cornisa Files.lnk")
     }
 }
@@ -118,10 +123,10 @@ fn install(p: &Places, me: &Path, quiet: bool) -> Outcome {
             p.app.display()
         );
         if carries_files {
-            text += "\n\nTrae Cornisa Files, un explorador de archivos con el aspecto de Cornisa hecho a partir de RustyFiles.";
+            text += "\n\nTrae Files, un explorador de archivos con el aspecto de Cornisa hecho a partir de RustyFiles.";
         }
         let choice = carries_files.then_some(dialog::Choice {
-            yes: "Abrir las carpetas con Cornisa Files",
+            yes: "Abrir las carpetas con Files",
             no: "Seguir con el Explorador de Windows",
             picked: files_open_folders,
         });
@@ -137,7 +142,7 @@ fn install(p: &Places, me: &Path, quiet: bool) -> Outcome {
         put_files(p)?;
         if files_open_folders {
             if !files_say(p, "--cornisa-default") {
-                return Err("Cornisa Files está instalado, pero no se ha podido hacer explorador predeterminado.".into());
+                return Err("Files está instalado, pero no se ha podido hacer explorador predeterminado.".into());
             }
         } else if had_files {
             files_say(p, "--cornisa-explorer");
@@ -168,18 +173,19 @@ fn put(p: &Places, me: &Path) -> Outcome {
         .map_err(|e| format!("No se pueden crear los accesos directos: {e}"))
 }
 
-/// Cornisa Files' programs and its shortcut in the Start menu.
+/// Files' programs and its shortcut in the Start menu.
 fn put_files(p: &Places) -> Outcome {
     let failed = |e: std::io::Error| format!("No se puede escribir en {}: {e}", p.files().display());
     std::fs::create_dir_all(p.files()).map_err(failed)?;
     for (name, bytes) in FILES {
         replace(&p.files().join(name), bytes).map_err(failed)?;
     }
+    let _ = std::fs::remove_file(p.old_files_link());
     autostart::shortcut(&p.files_link(), &p.files().join(FILES_EXE), "Explorador de archivos de Cornisa")
-        .map_err(|e| format!("No se puede crear el acceso directo de Cornisa Files: {e}"))
+        .map_err(|e| format!("No se puede crear el acceso directo de Files: {e}"))
 }
 
-/// Runs Cornisa Files with one of its installer switches; true when it ends well.
+/// Runs Files with one of its installer switches; true when it ends well.
 fn files_say(p: &Places, what: &str) -> bool {
     let exe = p.files().join(FILES_EXE);
     exe.exists()
@@ -191,7 +197,7 @@ fn files_say(p: &Places, what: &str) -> bool {
             .is_ok_and(|s| s.success())
 }
 
-/// Ends Cornisa Files' programs that run from its folder: their files cannot be replaced or deleted while they run.
+/// Ends Files' programs that run from its folder: their files cannot be replaced or deleted while they run.
 fn close_files(p: &Places) {
     let folder = p.files().to_string_lossy().to_lowercase();
     unsafe {
@@ -264,12 +270,12 @@ fn uninstall(p: &Places, me: &Path, quiet: bool) -> Outcome {
 /// Everything except the uninstaller itself. Only what Cornisa made: the folders go if they end empty.
 fn take_away(p: &Places, data: bool) -> Outcome {
     autostart::set(None).map_err(|e| format!("No se puede quitar del inicio de Windows: {e}"))?;
-    // Cornisa Files first gives folders back to Explorer, while it is still there to do it.
+    // Files first gives folders back to Explorer, while it is still there to do it.
     if p.files().join(FILES_EXE).exists() {
         close_files(p);
         files_say(p, "--cornisa-uninstall");
         close_files(p);
-        for f in FILES.map(|(n, _)| p.files().join(n)).iter().chain([&p.files_link()]).filter(|f| f.exists()) {
+        for f in FILES.map(|(n, _)| p.files().join(n)).iter().chain([&p.files_link(), &p.old_files_link()]).filter(|f| f.exists()) {
             patiently(|| std::fs::remove_file(f)).map_err(|e| format!("No se puede borrar {}: {e}", f.display()))?;
         }
         let _ = std::fs::remove_dir(p.files());
