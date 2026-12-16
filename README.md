@@ -78,10 +78,10 @@ powershell -ExecutionPolicy Bypass -File tools\instalador.ps1
   ventanas de su pantalla*.
 - **Flecha:** iconos de la bandeja de otros programas, con sus propios clics y menús.
 - **Red, volumen y batería:** abren los controles rápidos (conexión, volumen, salida de sonido y, si el PC los tiene,
-  Wi-Fi, Bluetooth y batería). La flecha de *Wi-Fi* enseña las redes cercanas y la de *Bluetooth*, los dispositivos
+  Wi-Fi, Bluetooth, batería y brillo de la pantalla). La flecha de *Wi-Fi* enseña las redes cercanas y la de *Bluetooth*, los dispositivos
   vinculados; un clic los conecta o desconecta. La contraseña de una red nueva la pide Windows, y de los dispositivos
   Bluetooth solo se conectan desde aquí los de sonido. Para ver las redes, Windows puede pedir que actives la ubicación.
-  La batería solo sale en portátiles. La rueda sobre el altavoz cambia el volumen general.
+  La batería y el brillo solo salen en portátiles; el de un monitor aparte se cambia con sus botones. La rueda sobre el altavoz cambia el volumen general.
 - **Calendario:** la rueda cambia de mes y un clic en el título vuelve al actual.
 - La barra se oculta sola delante de juegos y vídeos a pantalla completa. La tecla Windows abre Inicio encima del juego, y
   la barra se ve mientras esté abierto.

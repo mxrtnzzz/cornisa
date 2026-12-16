@@ -6,6 +6,7 @@ pub mod audio;
 pub mod autostart;
 pub mod battery;
 pub mod bluetooth;
+pub mod brightness;
 pub mod clipboard;
 pub mod drops;
 pub mod guard;

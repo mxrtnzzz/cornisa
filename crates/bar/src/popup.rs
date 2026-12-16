@@ -126,6 +126,8 @@ pub struct Quick {
     pub net: Net,
     /// Level and mute; `None` without an output device.
     pub sound: Option<(f32, bool)>,
+    /// Brightness of a laptop's own screen, 0..=1.
+    pub light: Option<f32>,
     pub devices: Vec<Device>,
 }
 
@@ -216,6 +218,8 @@ pub enum Hit {
     Battery,
     Mute,
     Slider,
+    /// The brightness slider.
+    Light,
     /// The slider of a menu row.
     RowSlider(usize),
     Device(usize),
@@ -407,6 +411,10 @@ impl Popup {
                     out.push((Hit::Battery, take(BATTERY_H)));
                 }
                 take(LINE_H);
+                if q.light.is_some() {
+                    let r = take(SLIDER_H);
+                    out.push((Hit::Light, Rect { x: x + 48.0, w: w - 48.0 - 52.0, ..r }));
+                }
                 if q.sound.is_some() {
                     let r = take(SLIDER_H);
                     out.push((Hit::Mute, Rect { x: x + 2.0, y: r.y + 4.0, w: 36.0, h: 36.0 }));
@@ -457,10 +465,9 @@ impl Popup {
         self.parts(self.rect(side)).into_iter().find(|(_, r)| r.contains(x, y)).map(|(h, _)| h)
     }
 
-    /// Volume at a pointer position over (or dragged beyond) the slider.
-    pub fn slider_value(&self, side: Side, x: f32) -> Option<f32> {
-        let is_slider = |h: &Hit| matches!(h, Hit::Slider | Hit::RowSlider(_) | Hit::Seek);
-        let (_, r) = self.parts(self.rect(side)).into_iter().find(|(h, _)| is_slider(h))?;
+    /// Value of slider `which` at a pointer position over (or dragged beyond) it.
+    pub fn slider_value(&self, side: Side, which: Hit, x: f32) -> Option<f32> {
+        let r = self.part(self.rect(side), which)?;
         Some(((x - r.x) / r.w).clamp(0.0, 1.0))
     }
 
@@ -517,7 +524,7 @@ fn size(body: &Body, text_w: f32, room: f32) -> (f32, f32) {
         Body::Quick(q) => {
             let battery = if q.battery.is_some() { BATTERY_H } else { 0.0 };
             let tiles = if q.net.switches.is_empty() { 0.0 } else { TILE_H + 6.0 };
-            let slider = if q.sound.is_some() { SLIDER_H } else { 0.0 };
+            let slider = [q.sound.is_some(), q.light.is_some()].iter().filter(|s| **s).count() as f32 * SLIDER_H;
             let devices = q.devices.len().min(MAX_DEVICES) as f32 * DEVICE_H;
             (QUICK_W, NET_H + tiles + battery + slider + devices + LINE_H * 2.0 + ROW_H + PAD * 2.0)
         }
@@ -599,7 +606,7 @@ mod tests {
     #[test]
     fn a_list_says_why_it_is_empty() {
         let net = |on, networks| Net { switches: vec![(Switch::Wifi, on)], networks, ..Net::default() };
-        let note = |net| Quick { page: Page::Wifi, battery: None, net, sound: None, devices: Vec::new() }.note();
+        let note = |net| Quick { page: Page::Wifi, battery: None, net, sound: None, light: None, devices: Vec::new() }.note();
         assert_eq!(note(net(false, Found::Denied)), "El Wi-Fi está apagado");
         assert_eq!(note(net(true, Found::Looking)), "Buscando redes…");
         assert_eq!(note(net(true, Found::All(Vec::new()))), "No hay redes cerca");
@@ -613,7 +620,7 @@ mod tests {
             ..Net::default()
         };
         let battery = Some(Battery { percent: 50, plugged: false, charging: false, left: None });
-        let q = Quick { page, battery, net, sound: Some((0.5, false)), devices: (0..9).map(device).collect() };
+        let q = Quick { page, battery, net, sound: Some((0.5, false)), light: Some(0.7), devices: (0..9).map(device).collect() };
         let p = Popup::new(String::new(), Body::Quick(q), 500.0, 0.0, 1000.0);
         let panel = p.rect(Side::Above(500.0));
         assert!(panel.h <= MAX_H);
@@ -628,9 +635,11 @@ mod tests {
         if page != Page::Main {
             return;
         }
-        let r = p.part(panel, Hit::Slider).unwrap();
-        assert_eq!(p.slider_value(Side::Above(500.0), r.x + r.w / 2.0), Some(0.5));
-        assert_eq!(p.slider_value(Side::Above(500.0), 0.0), Some(0.0));
+        for which in [Hit::Slider, Hit::Light] {
+            let r = p.part(panel, which).unwrap();
+            assert_eq!(p.slider_value(Side::Above(500.0), which, r.x + r.w / 2.0), Some(0.5));
+            assert_eq!(p.slider_value(Side::Above(500.0), which, 0.0), Some(0.0));
+        }
     }
 
     #[test]

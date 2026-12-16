@@ -1450,7 +1450,7 @@ impl Renderer {
             let solid = |v: f32| c.CreateSolidColorBrush(&white(v * a), None);
             for (which, at) in p.popup.parts(p.rect) {
                 let lit = hot == Some(which);
-                let still = matches!(which, Hit::Slider | Hit::Switch(_) | Hit::More(_)) || which == Hit::Note && !q.denied();
+                let still = matches!(which, Hit::Slider | Hit::Light | Hit::Switch(_) | Hit::More(_)) || which == Hit::Note && !q.denied();
                 if lit && !still {
                     c.FillRoundedRectangle(&at.rounded(if matches!(which, Hit::Mute | Hit::Back) { 18.0 } else { 10.0 }), &solid(0.13)?);
                 }
@@ -1524,6 +1524,11 @@ impl Renderer {
                         self.text("\u{e76c}", &self.glyph_font, Rect { w: 34.0, ..more }, &ink)?;
                     }
                     Hit::Mute => self.text(sound_glyph(q.sound), &self.symbol_font, at, &white(a))?,
+                    Hit::Light => {
+                        let sun = Rect { x: at.x - 46.0, y: at.y + 4.0, w: 36.0, h: 36.0 };
+                        self.text("\u{e706}", &self.symbol_font, sun, &white(a))?;
+                        self.slider(at, q.light.unwrap_or_default(), true, lit, a)?;
+                    }
                     Hit::Slider => {
                         let (v, muted) = q.sound.unwrap_or_default();
                         self.slider(at, v, !muted, lit, a)?;
@@ -1542,7 +1547,8 @@ impl Renderer {
                 }
             }
             // Lines between network, sound and links.
-            let top = p.popup.part(p.rect, Hit::Mute).map(|r| r.y - 8.5);
+            let first = p.popup.part(p.rect, Hit::Light).or_else(|| p.popup.part(p.rect, Hit::Mute));
+            let top = first.map(|r| r.y - 8.5);
             let last = if q.page == Page::Main { Hit::SoundSettings } else { Hit::ListSettings };
             let bottom = p.popup.part(p.rect, last).map(|r| r.y - 4.5);
             for y in [top, bottom].into_iter().flatten() {

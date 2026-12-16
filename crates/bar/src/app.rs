@@ -26,7 +26,7 @@ use cornisa_shell::start::{self, Power};
 use cornisa_shell::stats::{self, Cpu, Gpu};
 use cornisa_shell::thumbs::Thumb;
 use cornisa_shell::win_key::Chord;
-use cornisa_shell::{appbar::AppBar, apps, drops, guard, icons, intersects, net, tray, wallpaper, win_key, windows_list as wl, Pixels};
+use cornisa_shell::{appbar::AppBar, apps, brightness, drops, guard, icons, intersects, net, tray, wallpaper, win_key, windows_list as wl, Pixels};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::{channel, Receiver};
@@ -404,8 +404,10 @@ struct App {
     hot_sys: Option<Sys>,
     pressed_sys: Option<Sys>,
     sys_hover: [Spring; 7],
-    /// The volume slider is in the hand.
-    sliding: bool,
+    /// Brightness of a laptop's own screen, 0..=1.
+    bright: Option<f32>,
+    /// The slider in the hand.
+    sliding: Option<Hit>,
     /// The wallpaper is drawn by another program, and may move.
     live: bool,
     backdrop: Option<Backdrop>,
@@ -1011,7 +1013,8 @@ impl App {
             hot_sys: None,
             pressed_sys: None,
             sys_hover: [Spring::new(0.0, 300.0, 0.0); 7],
-            sliding: false,
+            bright: None,
+            sliding: None,
             live: false,
             backdrop: None,
             bar_y: 0.0,
@@ -2133,7 +2136,11 @@ impl App {
         self.leave_list();
         let body = match s {
             Sys::Tray => self.tray_body(),
-            Sys::Net | Sys::Sound | Sys::Battery => self.quick_body(),
+            Sys::Net | Sys::Sound | Sys::Battery => {
+                // Only read here: the keys may have changed it in the meantime.
+                self.bright = brightness::level().map(|v| v as f32 / 100.0);
+                self.quick_body()
+            }
             _ => Body::Calendar(Month::current()),
         };
         self.show_panel(s.owner().to_owned(), body, self.sys_centre(s));
@@ -2141,7 +2148,7 @@ impl App {
 
     fn quick_body(&self) -> Body {
         let devices = self.audio.as_ref().map(|a| a.outputs()).unwrap_or_default();
-        Body::Quick(Quick { page: self.page, battery: self.battery, net: self.net.clone(), sound: self.level, devices })
+        Body::Quick(Quick { page: self.page, battery: self.battery, net: self.net.clone(), sound: self.level, light: self.bright, devices })
     }
 
     fn tray_body(&mut self) -> Body {
@@ -2201,6 +2208,14 @@ impl App {
         self.dirty = true;
     }
 
+    fn set_light(&mut self, v: f32) {
+        if self.bright != Some(v) {
+            self.bright = Some(v);
+            brightness::set((v * 100.0) as u8);
+            self.refresh_panel(Sys::Net.owner());
+        }
+    }
+
     fn set_volume(&mut self, level: f32) {
         if let Some(a) = &self.audio {
             a.set_level(level);
@@ -2209,9 +2224,10 @@ impl App {
     }
 
     /// The slider of the open panel moved.
-    fn slide_to(&mut self, v: f32) {
+    fn slide_to(&mut self, which: Hit, v: f32) {
         let v = (v.clamp(0.0, 1.0) * 100.0).round() / 100.0;
         match &mut self.popup {
+            Some(Popup { body: Body::Quick(_), .. }) if which == Hit::Light => self.set_light(v),
             Some(Popup { body: Body::Quick(_), .. }) => self.set_volume(v),
             Some(Popup { body: Body::Menu(rows), .. }) => {
                 for r in rows.iter_mut().filter(|r| r.action == Action::Softness) {
@@ -2875,9 +2891,9 @@ impl App {
                     let test = std::env::var_os("CORNISA_TEST").is_some();
                     self.tracking = test || unsafe { TrackMouseEvent(&mut t) }.is_ok();
                 }
-                if self.sliding {
-                    if let Some(v) = self.popup.as_ref().and_then(|p| p.slider_value(self.side(), x)) {
-                        self.slide_to(v);
+                if let Some(which) = self.sliding {
+                    if let Some(v) = self.popup.as_ref().and_then(|p| p.slider_value(self.side(), which, x)) {
+                        self.slide_to(which, v);
                     }
                     return;
                 }
@@ -2984,8 +3000,8 @@ impl App {
                     unsafe { SetCapture(self.hwnd) };
                 }
                 let part = self.popup.as_ref().and_then(|p| p.hit(self.side(), x, y));
-                if matches!(part, Some(Hit::Slider | Hit::RowSlider(_) | Hit::Seek)) {
-                    self.sliding = true;
+                if matches!(part, Some(Hit::Slider | Hit::Light | Hit::RowSlider(_) | Hit::Seek)) {
+                    self.sliding = part;
                     unsafe { SetCapture(self.hwnd) };
                     push(self.hwnd.0 as isize, Event::Move(x * self.scale, y * self.scale));
                 }
@@ -2998,7 +3014,7 @@ impl App {
             }
             Event::Up(x, y) => {
                 let (x, y) = (x / self.scale, y / self.scale);
-                let slid = std::mem::take(&mut self.sliding);
+                let slid = self.sliding.take().is_some();
                 if slid && self.popup.as_ref().is_some_and(|p| p.is_menu()) {
                     self.save_config();
                 }
@@ -3091,7 +3107,7 @@ impl App {
                 }
             }
             Event::CaptureLost => {
-                self.sliding = false;
+                self.sliding = None;
                 self.end_drag();
                 self.end_widget_drag();
             }
