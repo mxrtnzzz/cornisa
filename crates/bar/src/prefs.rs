@@ -21,7 +21,7 @@ const INNER: f32 = W - SIDE - PAD;
 const ROW: f32 = 44.0;
 const STEP: f32 = ROW + 5.0;
 /// The longest section has eight rows.
-const H: f32 = HEADER + STEP * 9.0 + PAD - 5.0;
+const H: f32 = HEADER + STEP * 10.0 + PAD - 5.0;
 const OPTION: f32 = 84.0;
 const TRACK: f32 = 170.0;
 const PANEL: Rect = Rect { x: SHADOW, y: SHADOW, w: W, h: H };
@@ -317,6 +317,7 @@ fn rows(s: Section, c: &Config) -> Vec<Row> {
             Row::Maybe("Equipo (CPU, GPU y RAM)", Switch::Card(Card::Meters), c.desk.on),
             Row::Maybe("Música", Switch::Card(Card::Music), c.desk.on),
             Row::Maybe("Papelera", Switch::Card(Card::Bin), c.desk.on),
+            Row::Maybe("Juegos (Steam, Epic y Riot)", Switch::Card(Card::Games), c.desk.on),
             Row::City,
             Row::Note("Clic derecho en un widget para colocarlos en la rejilla. El tiempo es de Open-Meteo."),
         ],

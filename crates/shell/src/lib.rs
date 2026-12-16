@@ -10,6 +10,7 @@ pub mod bluetooth;
 pub mod brightness;
 pub mod clipboard;
 pub mod drops;
+pub mod games;
 pub mod guard;
 pub mod icons;
 pub mod jump;

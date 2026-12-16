@@ -369,12 +369,14 @@ pub enum Card {
     Weather,
     /// The Recycle Bin.
     Bin,
+    /// The games of Steam, Epic Games and Riot, the last played first.
+    Games,
     /// A library of apps, by its `Shelf::id`.
     Shelf(u32),
 }
 
 impl Card {
-    pub const ALL: [Card; 6] = [Card::Clock, Card::Weather, Card::Calendar, Card::Meters, Card::Music, Card::Bin];
+    pub const ALL: [Card; 7] = [Card::Clock, Card::Weather, Card::Calendar, Card::Meters, Card::Music, Card::Bin, Card::Games];
 }
 
 /// A widget and where the user left it: its top left corner on the primary screen, in pixels; `None` where it goes by default.

@@ -29,6 +29,11 @@ const ACROSS: usize = 4;
 const APP_H: f32 = 78.0;
 const ICON: f32 = 40.0;
 const BIN_ICON: f32 = 56.0;
+/// The games widget: so many games, as portrait covers this big, or icons this big for the launchers without covers.
+const GAMES: usize = 6;
+const COVER_W: f32 = 76.0;
+const COVER_H: f32 = 112.0;
+const GAME_ICON: f32 = 44.0;
 
 /// The height of a small widget. The others are two, three… of them with the gaps between, so that the widgets of two
 /// columns always line up.
@@ -46,6 +51,7 @@ fn size(f: Face, desk: &cornisa_config::Desk) -> (f32, f32) {
         Face::Meters => (W, units(1)),
         Face::Music => (W, units(1)),
         Face::Bin => (W, units(1)),
+        Face::Games => (W, units(2)),
         Face::Shelf(id) => {
             let n = desk.shelf(id).map_or(0, |s| s.apps.len());
             let rows = n.div_ceil(ACROSS).max(1) as f32;
@@ -63,6 +69,8 @@ enum Act {
     TaskManager,
     OpenBin,
     EmptyBin,
+    /// The game at this place.
+    Play(usize),
     /// The library's app at this place.
     Launch(usize),
     /// Takes the library's app at this place out of it.
@@ -88,6 +96,8 @@ struct Card {
     press: Option<Press>,
     /// The song's picture, by its revision.
     art: Option<(u32, Option<ID2D1Bitmap1>)>,
+    /// The song's picture blurred, by its revision: the music's background.
+    haze: Option<(u32, Option<ID2D1Bitmap1>)>,
     /// Its size, logical px.
     size: (f32, f32),
     /// A library's icons, by what they open.
@@ -111,6 +121,7 @@ struct Info {
     bin: Option<(u64, u64)>,
     /// Windows' accent colour, for what stands out.
     accent: (f32, f32, f32),
+    games: Vec<cornisa_shell::games::Game>,
 }
 
 /// The grid over one screen while the widgets are being placed.
@@ -141,6 +152,8 @@ pub(super) struct Desk {
     cards: Vec<Card>,
     info: Info,
     meters: Meters,
+    /// Two-second beats, to look for games now and then.
+    beats: u32,
     music: bool,
     sky: bool,
 }
@@ -202,8 +215,8 @@ fn capitalised(mut s: String) -> String {
 impl Desk {
     pub(super) fn new(compositor: Compositor, cfg: &Config) -> Result<Self> {
         let post = make_window()?;
-        let info = Info { time: String::new(), date: String::new(), month: Month::current(), media: None, meters: [None; 3], sky: Sky::Waiting, bin: None, accent: cornisa_shell::accent::colour() };
-        let mut d = Self { grids: Vec::new(), compositor, cfg: cfg.clone(), post, cards: Vec::new(), info, meters: Meters::default(), music: false, sky: false };
+        let info = Info { time: String::new(), date: String::new(), month: Month::current(), media: None, meters: [None; 3], sky: Sky::Waiting, bin: None, accent: cornisa_shell::accent::colour(), games: Vec::new() };
+        let mut d = Self { grids: Vec::new(), compositor, cfg: cfg.clone(), post, cards: Vec::new(), info, meters: Meters::default(), beats: 0, music: false, sky: false };
         d.build();
         Ok(d)
     }
@@ -292,7 +305,7 @@ impl Desk {
         }
         let size = (px(w + SHADOW * 2.0, scale) as u32, px(h + SHADOW * 2.0, scale) as u32);
         let renderer = Renderer::new(window, &self.compositor, size, scale, &self.cfg)?;
-        let mut card = Card { face, window, renderer, scale, shown: false, dirty: true, hits: Vec::new(), press: None, art: None, size: (w, h), icons: Vec::new() };
+        let mut card = Card { face, window, renderer, scale, shown: false, dirty: true, hits: Vec::new(), press: None, art: None, haze: None, size: (w, h), icons: Vec::new() };
         card.backdrop();
         if matches!(face, Face::Shelf(_) | Face::Bin) {
             // Shortcuts, programs and games let go on it from Explorer or the desktop.
@@ -371,9 +384,10 @@ impl Desk {
         let faces: Vec<Face> = self.cards.iter().map(|c| c.face).collect();
         let has = |f: Face| faces.contains(&f);
         unsafe {
-            if has(Face::Meters) || has(Face::Bin) {
+            if has(Face::Meters) || has(Face::Bin) || has(Face::Games) || has(Face::Music) {
                 self.read_meters();
                 self.read_bin();
+                self.read_games();
                 SetCoalescableTimer(Some(self.post), TIMER_STATS, 2000, None, 200);
             } else {
                 let _ = KillTimer(Some(self.post), TIMER_STATS);
@@ -417,6 +431,17 @@ impl Desk {
             self.touch(&[Face::Meters]);
         }
         self.info.meters = now;
+    }
+
+    fn read_games(&mut self) {
+        if !self.cards.iter().any(|c| c.face == Face::Games) {
+            return;
+        }
+        let now = cornisa_shell::games::installed();
+        if now != self.info.games {
+            self.info.games = now;
+            self.touch(&[Face::Games]);
+        }
     }
 
     fn read_bin(&mut self) {
@@ -467,6 +492,15 @@ impl Desk {
             Event::Stats => {
                 self.read_meters();
                 self.read_bin();
+                self.beats += 1;
+                // Once a minute.
+                if self.beats % 30 == 0 {
+                    self.read_games();
+                }
+                // The song's progress.
+                if self.info.media.as_ref().is_some_and(|m| m.playing) {
+                    self.touch(&[Face::Music]);
+                }
             }
             Event::Media => {
                 self.info.media = media::state();
@@ -565,7 +599,12 @@ impl Desk {
                     self.build();
                 }
                 // While placing, a click opens nothing.
-                Some(Act::Launch(_) | Act::OpenBin | Act::EmptyBin) if placing() => {}
+                Some(Act::Launch(_) | Act::OpenBin | Act::EmptyBin | Act::Play(_)) if placing() => {}
+                Some(Act::Play(i)) => {
+                    if let Some(g) = self.info.games.get(i) {
+                        cornisa_shell::games::play(g);
+                    }
+                }
                 Some(Act::Launch(i)) => {
                     let Face::Shelf(id) = face else { return };
                     if let Some(app) = self.cfg.desk.shelf(id).and_then(|s| s.apps.get(i)) {
@@ -652,7 +691,12 @@ impl Card {
             if self.art.as_ref().is_none_or(|(r, _)| *r != m.art_revision) {
                 let b = m.art.as_ref().and_then(|p| self.renderer.bitmap(p).ok());
                 self.art = Some((m.art_revision, b));
+                let haze = m.art.as_ref().map(|p| haze(p, self.size)).and_then(|p| self.renderer.bitmap(&p).ok());
+                self.haze = Some((m.art_revision, haze));
             }
+        }
+        if self.face == Face::Games {
+            self.load_games(&info.games);
         }
         let (w, h) = self.size;
         let shelf = match self.face {
@@ -667,10 +711,31 @@ impl Card {
         }
         let panel = Rect { x: SHADOW, y: SHADOW, w, h };
         let art = self.art.as_ref().and_then(|(_, b)| b.clone());
-        let (pieces, hits) = build(self.face, panel, info, art, shelf, &self.icons);
+        let haze = self.haze.as_ref().and_then(|(_, b)| b.clone());
+        let (pieces, hits) = build(self.face, panel, info, (art, haze), shelf, &self.icons);
         self.hits = hits;
         if let Err(e) = self.renderer.draw_card(panel, RADIUS, &pieces) {
             cornisa_config::note!("cornisa: a desktop widget was not drawn: {e}");
+        }
+    }
+
+    /// The pictures of the games shown: Steam's covers, or the others' icons. Kept by the file they come from.
+    fn load_games(&mut self, games: &[cornisa_shell::games::Game]) {
+        let shown = &games[..games.len().min(GAMES)];
+        let key = |g: &cornisa_shell::games::Game| g.cover.as_ref().map(|c| c.to_string_lossy().into_owned()).or(g.icon.clone());
+        self.icons.retain(|(k, _)| shown.iter().any(|g| key(g).as_ref() == Some(k)));
+        let px = |v: f32| (v * self.scale).round() as u32;
+        for g in shown {
+            let Some(k) = key(g) else { continue };
+            if self.icons.iter().any(|(t, _)| *t == k) {
+                continue;
+            }
+            let picture = match &g.cover {
+                Some(c) => cornisa_shell::games::cover(c, px(COVER_W), px(COVER_H)),
+                None => cornisa_shell::icons::load(g.icon.as_deref(), None, px(GAME_ICON)),
+            };
+            let b = picture.and_then(|p| self.renderer.bitmap(&p).ok());
+            self.icons.push((k, b));
         }
     }
 
@@ -729,7 +794,7 @@ fn accent(info: &Info) -> Ink {
 
 type Icons = [(String, Option<ID2D1Bitmap1>)];
 
-fn build(face: Face, p: Rect, info: &Info, art: Option<ID2D1Bitmap1>, shelf: Option<&Shelf>, icons: &Icons) -> (Vec<Piece>, Vec<(Rect, Act)>) {
+fn build(face: Face, p: Rect, info: &Info, art: (Option<ID2D1Bitmap1>, Option<ID2D1Bitmap1>), shelf: Option<&Shelf>, icons: &Icons) -> (Vec<Piece>, Vec<(Rect, Act)>) {
     let (mut out, mut hits) = (Vec::new(), Vec::new());
     let (x, inner) = (p.x + 20.0, p.w - 40.0);
     let top = p.y + 16.0;
@@ -813,30 +878,89 @@ fn build(face: Face, p: Rect, info: &Info, art: Option<ID2D1Bitmap1>, shelf: Opt
         }
         Face::Music => {
             let Some(m) = &info.media else { return (out, hits) };
-            let cover = Rect { x: p.x + 16.0, y: p.y + 16.0, w: 108.0, h: 108.0 };
+            let (art, haze) = art;
+            // The cover, blurred, under everything, and a shade so the words stay readable.
+            if let Some(h) = haze {
+                out.push(Piece::Picture(h, p, RADIUS));
+                out.push(Piece::Fill(p, RADIUS, Ink::Shade(0.15)));
+            }
+            let cover = Rect { x: p.x + 16.0, y: p.y + 16.0, w: 84.0, h: 84.0 };
             match art {
-                Some(b) => out.push(Piece::Picture(b, cover, 16.0)),
+                Some(b) => out.push(Piece::Picture(b, cover, 12.0)),
                 None => {
-                    out.push(Piece::Fill(cover, 16.0, Ink::White(0.1)));
+                    out.push(Piece::Fill(cover, 12.0, Ink::White(0.1)));
                     out.push(Piece::Text("\u{ec4f}".into(), Font::Symbol, cover, Ink::White(0.6)));
                 }
             }
-            out.push(Piece::Edge(cover, 16.0, Ink::White(0.12)));
-            let x = cover.x + cover.w + 16.0;
+            out.push(Piece::Edge(cover, 12.0, Ink::White(0.14)));
+            let x = cover.x + cover.w + 14.0;
             let w = p.x + p.w - 16.0 - x;
-            out.push(Piece::Text(m.title.clone(), Font::Strong, Rect { x, y: p.y + 22.0, w, h: 22.0 }, Ink::White(1.0)));
-            out.push(Piece::Text(m.artist.clone(), Font::Small, Rect { x, y: p.y + 44.0, w, h: 20.0 }, Ink::White(0.65)));
+            let from = if m.source.to_lowercase().contains("spotify") { "Spotify" } else { "Sonando" };
+            out.push(Piece::Text(from.to_uppercase(), Font::Header, Rect { x, y: p.y + 14.0, w, h: 18.0 }, Ink::White(0.6)));
+            out.push(Piece::Text(m.title.clone(), Font::Strong, Rect { x, y: p.y + 32.0, w, h: 22.0 }, Ink::White(1.0)));
+            out.push(Piece::Text(m.artist.clone(), Font::Small, Rect { x, y: p.y + 53.0, w, h: 18.0 }, Ink::White(0.7)));
             let play = if m.playing { "\u{e769}" } else { "\u{e768}" };
             let buttons = [(Act::Previous, "\u{e892}", m.can_previous), (Act::Toggle, play, true), (Act::Next, "\u{e893}", m.can_next)];
             for (i, (act, glyph, can)) in buttons.into_iter().enumerate() {
-                let r = Rect { x: x - 8.0 + 46.0 * i as f32, y: p.y + 78.0, w: 40.0, h: 40.0 };
+                let r = Rect { x: x - 6.0 + 42.0 * i as f32, y: p.y + 70.0, w: 34.0, h: 34.0 };
                 if act == Act::Toggle {
-                    out.push(Piece::Fill(r, 20.0, accent(info)));
+                    out.push(Piece::Fill(r, 17.0, accent(info)));
                 }
                 out.push(Piece::Text(glyph.into(), Font::Symbol, r, Ink::White(if can { 0.95 } else { 0.3 })));
                 if can {
                     hits.push((r, act));
                 }
+            }
+            // How far the song is, under it all.
+            if !m.length.is_zero() {
+                let (left, width) = (p.x + 16.0, p.w - 32.0);
+                let done = (m.position().as_secs_f32() / m.length.as_secs_f32()).clamp(0.0, 1.0);
+                let times = Rect { x: left, y: p.y + 106.0, w: width, h: 16.0 };
+                out.push(Piece::Text(clock(m.position()), Font::Small, times, Ink::White(0.6)));
+                out.push(Piece::Text(clock(m.length), Font::Figure, times, Ink::White(0.6)));
+                let track = Rect { x: left, y: p.y + 124.0, w: width, h: 4.0 };
+                out.push(Piece::Fill(track, 2.0, Ink::White(0.18)));
+                out.push(Piece::Fill(Rect { w: (track.w * done).max(4.0), ..track }, 2.0, accent(info)));
+            }
+        }
+        Face::Games => {
+            header(&mut out, "\u{e7fc}", "Juegos", x, top, inner);
+            if info.games.is_empty() {
+                let none = "No encuentro juegos de Steam, Epic Games ni Riot en este PC.";
+                put(&mut out, none.into(), Font::Body, Rect { x, y: p.y + 46.0, w: inner, h: 60.0 }, 0.65);
+            }
+            let gap = (inner - COVER_W * 3.0) / 2.0;
+            for (i, g) in info.games.iter().take(GAMES).enumerate() {
+                let at = Rect {
+                    x: x + (COVER_W + gap) * (i % 3) as f32,
+                    y: p.y + 46.0 + (COVER_H + 12.0) * (i / 3) as f32,
+                    w: COVER_W,
+                    h: COVER_H,
+                };
+                let key = g.cover.as_ref().map(|c| c.to_string_lossy().into_owned()).or(g.icon.clone());
+                let picture = icons.iter().find(|(k, _)| Some(k) == key.as_ref()).and_then(|(_, b)| b.clone());
+                match (picture, &g.cover) {
+                    // Steam's covers carry the game's name.
+                    (Some(b), Some(_)) => out.push(Piece::Picture(b, at, 12.0)),
+                    (picture, _) => {
+                        out.push(Piece::Fill(at, 12.0, Ink::White(0.08)));
+                        let icon = Rect { x: at.x + (at.w - GAME_ICON) / 2.0, y: at.y + 22.0, w: GAME_ICON, h: GAME_ICON };
+                        match picture {
+                            Some(b) => out.push(Piece::Icon(b, icon)),
+                            None => out.push(Piece::Text("\u{e7fc}".into(), Font::Symbol, icon, Ink::White(0.7))),
+                        }
+                        let name = Rect { x: at.x + 4.0, y: at.y + 74.0, w: at.w - 8.0, h: 18.0 };
+                        out.push(Piece::Text(g.name.clone(), Font::Caption, name, Ink::White(0.9)));
+                        let from = match g.launcher {
+                            cornisa_shell::games::Launcher::Steam => "Steam",
+                            cornisa_shell::games::Launcher::Epic => "Epic Games",
+                            cornisa_shell::games::Launcher::Riot => "Riot",
+                        };
+                        out.push(Piece::Text(from.into(), Font::Caption, Rect { y: name.y + 16.0, ..name }, Ink::White(0.5)));
+                    }
+                }
+                out.push(Piece::Edge(at, 12.0, Ink::White(0.12)));
+                hits.push((at, Act::Play(i)));
             }
         }
         Face::Bin => {
@@ -901,4 +1025,60 @@ fn build(face: Face, p: Rect, info: &Info, art: Option<ID2D1Bitmap1>, shelf: Opt
         }
     }
     (out, hits)
+}
+
+/// 1:05, or 1:02:05 for the long ones.
+fn clock(d: std::time::Duration) -> String {
+    let s = d.as_secs();
+    match s / 3600 {
+        0 => format!("{}:{:02}", s / 60, s % 60),
+        h => format!("{h}:{:02}:{:02}", s / 60 % 60, s % 60),
+    }
+}
+
+/// The cover spread over the whole widget and blurred, a little darker: the background of the music, as Spotify does.
+fn haze(cover: &cornisa_shell::Pixels, (w, h): (f32, f32)) -> cornisa_shell::Pixels {
+    // Small, since it is blurred anyway; the picture is stretched when drawn.
+    const SIDE: usize = 48;
+    let (cw, ch) = (cover.width as usize, cover.height as usize);
+    let (ow, oh) = (SIDE, ((SIDE as f32 * h / w).round() as usize).max(1));
+    // The middle band of the cover, with the widget's shape.
+    let band = (ch as f32 * (w / h).recip() * (cw as f32 / ch as f32)).min(ch as f32);
+    let top = (ch as f32 - band) / 2.0;
+    let mut px = vec![[0f32; 4]; ow * oh];
+    for (i, p) in px.iter_mut().enumerate() {
+        let (x, y) = (i % ow, i / ow);
+        let sx = ((x as f32 + 0.5) / ow as f32 * cw as f32) as usize;
+        let sy = (top + (y as f32 + 0.5) / oh as f32 * band) as usize;
+        let at = (sy.min(ch - 1) * cw + sx.min(cw - 1)) * 4;
+        for c in 0..4 {
+            p[c] = cover.data[at + c] as f32;
+        }
+    }
+    // A few box blurs make a soft one.
+    for _ in 0..3 {
+        for vertical in [false, true] {
+            let before = px.clone();
+            for (i, p) in px.iter_mut().enumerate() {
+                let (x, y) = (i % ow, i / ow);
+                let mut sum = [0f32; 4];
+                let mut n = 0.0;
+                for d in -4i32..=4 {
+                    let (nx, ny) = if vertical { (x as i32, y as i32 + d) } else { (x as i32 + d, y as i32) };
+                    if nx < 0 || ny < 0 || nx >= ow as i32 || ny >= oh as i32 {
+                        continue;
+                    }
+                    let q = before[ny as usize * ow + nx as usize];
+                    for c in 0..4 {
+                        sum[c] += q[c];
+                    }
+                    n += 1.0;
+                }
+                *p = sum.map(|v| v / n);
+            }
+        }
+    }
+    // Three quarters opaque, so the glass still shows through.
+    let data = px.iter().flat_map(|p| [p[0] * 0.52, p[1] * 0.52, p[2] * 0.52, p[3] * 0.75].map(|v| v as u8)).collect();
+    cornisa_shell::Pixels { width: ow as u32, height: oh as u32, data }
 }
