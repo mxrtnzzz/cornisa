@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "cornisa-bar"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cornisa-config",
  "cornisa-shell",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "cornisa-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -23,7 +23,7 @@ dependencies = [
 
 [[package]]
 name = "cornisa-guardian"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cornisa-config",
  "cornisa-shell",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "cornisa-setup"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cornisa-config",
  "cornisa-shell",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "cornisa-shell"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cornisa-config",
  "serde_json",

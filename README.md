@@ -11,7 +11,7 @@ miniaturas, menú Inicio y buscador, widgets, bandeja, red, volumen y calendario
 
 ## Descargar
 
-Baja `cornisa-setup-0.1.0.exe` de la [última versión](https://github.com/mxrtnzzz/cornisa/releases/latest) y ábrelo. Instala
+Baja `cornisa-setup-0.2.0.exe` de la [última versión](https://github.com/mxrtnzzz/cornisa/releases/latest) y ábrelo. Instala
 Cornisa solo para tu usuario, sin permisos de administrador. Windows SmartScreen puede avisar porque el instalador no
 está firmado: pulsa *Más información* y *Ejecutar de todas formas*.
 
@@ -101,6 +101,10 @@ Cornisa, las carpetas vuelven al Explorador.
   salen los controles; un clic en la carátula abre el panel, y la rueda cambia solo su volumen.
 - **Widgets de CPU, GPU y RAM:** clic para abrir el Administrador de tareas.
 - **Elegir widgets:** en *Ajustes…* › *Widgets*. Se reordenan arrastrándolos en la barra.
+- **Widgets en el escritorio:** en *Ajustes…* › *Escritorio*: reloj, tiempo, calendario, CPU/GPU/RAM, música, papelera y los
+  juegos de Steam, Epic y Riot. En *Bibliotecas* creas grupos de apps; se llenan desde Inicio, con clic derecho. Clic derecho
+  en un widget enseña la rejilla para colocarlos. En el de música, la rueda cambia el volumen del reproductor. El tiempo se
+  consulta en Open-Meteo, con la ciudad que escribas.
 - **Varias pantallas:** en *Ajustes…* › *Pantallas* (aparece con dos o más), *Una barra en cada pantalla* y *Solo las
   ventanas de su pantalla*.
 - **Flecha:** iconos de la bandeja de otros programas, con sus propios clics y menús.
