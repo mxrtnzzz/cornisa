@@ -1,8 +1,6 @@
 # Cornisa
 
-Barra flotante de cristal para Windows 11, en Rust nativo (sin WebView). Toma la idea de
-[Lucent Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian) sin copiar su código ni sus recursos, y el
-aspecto «cristal líquido» de Luces.
+Barra flotante de cristal para Windows 11, en Rust nativo (sin WebView).
 
 ![La barra de Cornisa](docs/barra.png)
 
